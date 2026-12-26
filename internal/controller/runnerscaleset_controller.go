@@ -210,8 +210,11 @@ func (r *RunnerScaleSetReconciler) lostItsJob(
 	ctx context.Context, fc *forgejo.Client, scope forgejo.Scope,
 	er *actionsv1alpha1.EphemeralRunner, now time.Time,
 ) (bool, error) {
-	if now.Sub(er.CreationTimestamp.Time) < boundRunnerGrace || er.Status.RunnerID == 0 {
+	if now.Sub(er.CreationTimestamp.Time) < boundRunnerGrace {
 		return false, nil
+	}
+	if er.Status.RunnerID == 0 {
+		return true, nil // never got registered
 	}
 	runner, err := fc.GetRunner(ctx, scope, er.Status.RunnerID)
 	switch {

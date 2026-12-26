@@ -31,7 +31,8 @@ Every `pollInterval`, the operator asks Forgejo for the scope's active jobs and:
 
 - **Starts one runner per waiting job** it can serve, bound to that job: Forgejo gives the runner that job and no other. The oldest jobs come first, and the set never runs more than `maxRunners` runners at once. Jobs beyond that wait for a runner to finish.
 - **Keeps `minRunners` idle runners** that take any job they can serve. They save the pod start-up time, at the cost of pods waiting around.
-- **Deletes finished runners.** Succeeded runners go at once. Failed ones stay for an hour so you can look at them (see [EphemeralRunner](ephemeralrunner.md#debugging)).
+- **Deletes finished runners.** Succeeded runners go at once. Failed ones stay until an hour after their creation so you can look at them, or only a minute if their job is still waiting for a runner (see [EphemeralRunner](ephemeralrunner.md#debugging)).
+- **Stops cancelled jobs:** when a running job is cancelled, its pod is deleted within about 15 seconds, plus the pod's termination grace period.
 - **Cleans up runners that lost their job:** for example when the job was cancelled, or an idle runner took it first.
 
 Changing the spec applies to new runners. Idle runners are replaced. Runners already bound to a job keep the settings they started with.

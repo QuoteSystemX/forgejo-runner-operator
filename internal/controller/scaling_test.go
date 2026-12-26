@@ -94,6 +94,40 @@ func TestPlanScaleDeletesFinishedRunners(t *testing.T) {
 	}
 }
 
+func TestPlanScaleRetriesAWaitingJobAfterItsRunnerFailed(t *testing.T) {
+	for age, want := range map[time.Duration][]string{30 * time.Second: nil, 2 * time.Minute: {"r-a"}} {
+		runners := []*actionsv1alpha1.EphemeralRunner{
+			runnerFor("r-a", "a", "h", actionsv1alpha1.EphemeralRunnerFailed, age),
+		}
+		p := planScale([]forgejo.Job{waitingJob(1, "a"), waitingJob(2, "b")}, runners, 0, 1, "h", planNow)
+		if got := names(p.Delete); !slices.Equal(got, want) {
+			t.Errorf("after %v: Delete = %v, want %v", age, got, want)
+		}
+		if len(p.BindJobs) != 1 || p.BindJobs[0].Handle != "b" {
+			t.Errorf("after %v: BindJobs = %v, want b: a's failed runner takes no slot", age, p.BindJobs)
+		}
+	}
+}
+
+func TestPlanScaleStartsNoSecondRunnerWhileTheFirstIsDeleted(t *testing.T) {
+	er := runnerFor("r-a", "a", "h", actionsv1alpha1.EphemeralRunnerFailed, time.Minute)
+	er.DeletionTimestamp = &metav1.Time{Time: planNow}
+	p := planScale([]forgejo.Job{waitingJob(1, "a")}, []*actionsv1alpha1.EphemeralRunner{er}, 0, 10, "h", planNow)
+	if len(p.BindJobs) != 0 {
+		t.Errorf("BindJobs = %v, want none", p.BindJobs)
+	}
+}
+
+func TestLostItsJobWhenNeverRegistered(t *testing.T) {
+	for age, want := range map[time.Duration]bool{0: false, 2 * boundRunnerGrace: true} {
+		er := runnerFor("r-a", "a", "h", actionsv1alpha1.EphemeralRunnerPending, age)
+		got, err := (&RunnerScaleSetReconciler{}).lostItsJob(t.Context(), nil, forgejo.Scope{}, er, planNow)
+		if err != nil || got != want {
+			t.Errorf("after %v: lostItsJob = %v, %v, want %v", age, got, err, want)
+		}
+	}
+}
+
 func TestPlanScaleReplacesOnlyIdleRunnersOnTemplateChange(t *testing.T) {
 	runners := []*actionsv1alpha1.EphemeralRunner{
 		runnerFor("idle-old", "", "old", actionsv1alpha1.EphemeralRunnerRegistered, time.Minute),
