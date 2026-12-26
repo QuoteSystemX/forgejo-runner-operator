@@ -9,16 +9,13 @@
   "schedule": ["* 0-5 * * 1"],
   "labels": ["dependencies"],
   "minimumReleaseAge": "3 days",
-  "platformAutomerge": false,
-  "automergeType": "pr",
-  "automergeStrategy": "squash",
+  "automerge": false,
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
     "description": "security fixes skip the weekly window and the release-age wait. enabled: gomod leaves indirect deps disabled, which also drops their security fixes; this turns back on just the vulnerable ones",
     "enabled": true,
     "schedule": ["at any time"],
     "minimumReleaseAge": null,
-    "automerge": true,
     "labels": ["dependencies", "security"]
   },
   "postUpdateOptions": ["gomodTidy", "gomodUpdateImportPaths"],
@@ -34,10 +31,9 @@
   ],
   "packageRules": [
     {
-      "description": "group all non-major updates into one weekly PR, automerged once required checks pass",
+      "description": "group all non-major updates into one weekly PR",
       "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
-      "groupName": "non-major dependencies",
-      "automerge": true
+      "groupName": "non-major dependencies"
     },
     {
       "description": "k8s libraries and controller-runtime must move together; own PR so a k8s break doesn't hold back everything else",
@@ -62,12 +58,11 @@
       "rangeStrategy": "bump"
     },
     {
-      "description": "majors carry breaking changes: separate PRs, never automerged",
-      "matchUpdateTypes": ["major"],
-      "automerge": false
+      "description": "majors carry breaking changes: separate PRs",
+      "matchUpdateTypes": ["major"]
     },
     {
-      "description": "GitHub Actions majors: one PR instead of one per action. Not automerged — release.yml and docs.yml deploy steps don't run on PRs, so CI can't vouch for them",
+      "description": "GitHub Actions majors: one PR instead of one per action. release.yml doesn't run on PRs, so CI can't vouch for it",
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["major"],
       "groupName": "github-actions majors"

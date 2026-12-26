@@ -7,6 +7,9 @@ on:
       - 'config/crd/bases/**'
       - 'dist/chart/templates/crd/**'
 
+permissions:
+  contents: read
+
 jobs:
   check-crd-sync:
     name: Verify chart CRDs match config/crd/bases

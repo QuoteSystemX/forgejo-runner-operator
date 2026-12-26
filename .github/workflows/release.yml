@@ -1,12 +1,6 @@
 name: Build and Release
 on:
-  # Daily instead of on push: Renovate merges its weekly PRs one at a time
-  # through Monday, and a release per merge cut several in a row. One run a
-  # day releases whatever landed since the last tag, and does nothing when
-  # nothing did. 03:00 UTC is late evening in Toronto, after Monday's last
-  # merge and before the next Renovate window opens.
-  schedule:
-    - cron: '0 3 * * *'
+  # By hand only: the maintainer decides when an image and a chart are published.
   workflow_dispatch:
 concurrency:
   group: release
@@ -14,7 +8,9 @@ concurrency:
 permissions:
   contents: read
 env:
-  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/forgejo-runner-operator
+  # Spelled out: github.repository_owner has capitals, which image names forbid.
+  OWNER: quotesystemx
+  IMAGE_NAME: ghcr.io/quotesystemx/forgejo-runner-operator
   CHART_NAME: forgejo-runner-operator
   REGISTRY: ghcr.io
 jobs:
@@ -151,7 +147,7 @@ jobs:
           TAG: ${{ steps.vars.outputs.TAG }}
         run: |
           helm registry login $REGISTRY -u ${{ github.actor }} --password ${{ secrets.GITHUB_TOKEN }}
-          helm push $CHART_NAME-${TAG#v}.tgz oci://$REGISTRY/${{ github.repository_owner }}
+          helm push $CHART_NAME-${TAG#v}.tgz oci://$REGISTRY/$OWNER
       
       # Tag through the Releases API, not `git push`: a pushed tag whose commits
       # touch .github/workflows is rejected for GITHUB_TOKEN, which can never

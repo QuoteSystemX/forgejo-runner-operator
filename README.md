@@ -7,6 +7,8 @@ A Kubernetes operator that runs [Forgejo Actions](https://forgejo.org/docs/lates
 
 > **Status: early development.** Scaling from the job queue works against Forgejo 15, but the API is `v1alpha1` and may still change.
 
+> **This is a fork** of [duchaineo1/forgejo-runner-operator](https://github.com/duchaineo1/forgejo-runner-operator), changed by QuoteSystemX. The documentation site and the published chart linked below are the upstream project's.
+
 **Documentation: https://duchaineo1.github.io/forgejo-runner-operator/**
 
 ## Install
