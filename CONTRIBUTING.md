@@ -2,7 +2,7 @@
 
 Thanks for your interest in contributing.
 
-See the [development guide](https://duchaineo1.github.io/forgejo-runner-operator/development/) for building, testing, and how pull requests and releases work.
+See the [development guide](docs/development.md) for building, testing, and how pull requests and releases work.
 
 ## Reporting bugs
 

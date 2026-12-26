@@ -47,4 +47,4 @@ If the operator is also installed from the chart in that cluster, scale its depl
 
 - PR titles follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat: ...`, `fix(controller): ...`). PRs are squash-merged, and the title decides the next release's version bump: `feat` bumps the minor version, `!` or `BREAKING CHANGE` the major, anything else the patch.
 - Every pull request needs the maintainer's review.
-- Releases are cut by hand: run the *Build and Release* workflow. It does nothing when nothing that ships (code, CRDs, chart, image) changed since the last tag.
+- Releases are cut by hand: run the *Build and Release* workflow. It publishes from `main` only.

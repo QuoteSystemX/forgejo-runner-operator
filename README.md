@@ -1,6 +1,5 @@
 # forgejo-runner-operator
 
-[![Release](https://github.com/duchaineo1/forgejo-runner-operator/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/duchaineo1/forgejo-runner-operator/actions/workflows/release.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 A Kubernetes operator that runs [Forgejo Actions](https://forgejo.org/docs/latest/user/actions/) jobs in ephemeral pods, one fresh pod per job, inspired by GitHub's [actions-runner-controller](https://github.com/actions/actions-runner-controller).
@@ -22,7 +21,7 @@ Requires Forgejo >= 15.0 and Kubernetes >= 1.29. Then follow [Getting started](h
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the [development guide](https://duchaineo1.github.io/forgejo-runner-operator/development/).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [development guide](docs/development.md).
 
 ## License
 
