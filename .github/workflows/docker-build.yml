@@ -3,7 +3,7 @@ name: Docker Build
 # e2e builds the amd64 image on every PR, but only release.yml builds the full
 # multi-arch image. Build it here, without pushing, whenever something that
 # shapes the image changes, so a broken arm64 build shows up on the PR instead
-# of in the nightly release.
+# of in the release.
 on:
   pull_request:
     paths:
