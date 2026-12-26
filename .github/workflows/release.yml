@@ -47,6 +47,11 @@ jobs:
       - name: Determine next version
         id: vars
         run: |
+          RELEASED=$(git tag --points-at HEAD)
+          if [ -n "$RELEASED" ]; then
+            echo "This commit is already released as $RELEASED"
+            exit 1
+          fi
           LATEST=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
           VERSION="${LATEST#v}"
           IFS='.' read -r major minor patch <<< "$VERSION"
