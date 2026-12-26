@@ -24,7 +24,8 @@ type fakeForgejo struct {
 	// failRegister makes registration answer 500.
 	failRegister bool
 	// forbid makes every request answer 403, like a token that doesn't own the scope.
-	forbid bool
+	forbid   bool
+	notFound bool
 }
 
 func newFakeForgejo() *fakeForgejo {
@@ -40,6 +41,10 @@ func (f *fakeForgejo) serve(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	if r.Header.Get("Authorization") != "token test-token" {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if f.notFound {
+		http.NotFound(w, r)
 		return
 	}
 	if f.forbid {
@@ -129,6 +134,13 @@ func (f *fakeForgejo) removeRunner(id int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.runners, id)
+}
+
+// setNotFound makes every call answer 404, like a proxy without its backend.
+func (f *fakeForgejo) setNotFound(on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.notFound = on
 }
 
 func (f *fakeForgejo) wasDeleted(id int64) bool {

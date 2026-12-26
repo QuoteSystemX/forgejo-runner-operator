@@ -57,9 +57,6 @@ const (
 	// time metrics measure, and the pod is usually up within seconds.
 	jobPickupInterval = 2 * time.Second
 	jobPickupWindow   = 2 * time.Minute
-
-	// How often to look whether an earlier runner of the same name is cleaned up.
-	leftoversInterval = time.Second
 )
 
 // EphemeralRunnerReconciler registers one ephemeral Forgejo runner per
@@ -104,12 +101,8 @@ func (r *EphemeralRunnerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, nil
 	}
 
-	leftovers, err := r.predecessorLeftovers(ctx, &er)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	if leftovers {
-		return ctrl.Result{RequeueAfter: leftoversInterval}, nil
+	if err := r.checkLeftovers(ctx, &er); err != nil {
+		return ctrl.Result{}, r.fail(ctx, &er, "NameTaken", err, true)
 	}
 
 	fc, err := r.forgejoClient(ctx, &er)
@@ -149,13 +142,25 @@ func (r *EphemeralRunnerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			"RunnerFailed", runnerTermination(&pod))
 	}
 
+	if runnerTerminated(&pod) != nil {
+		// Only the sidecars are still stopping: the pod's phase tells how the
+		// runner ended, and its change starts the next reconcile.
+		return ctrl.Result{}, nil
+	}
+
 	// The pod is pending or running: ask Forgejo whether a job was assigned.
 	runner, err := fc.GetRunner(ctx, scope, er.Status.RunnerID)
 	switch {
 	case forgejo.IsNotFound(err):
 		// Forgejo deletes an ephemeral runner once its job is over. After a
 		// cancelled job the runner can no longer learn that and would run
-		// the job to its end, so don't wait for the pod to exit.
+		// the job to its end, so don't wait for the pod to exit. A 404 can
+		// also come from a proxy or a scope the token no longer sees: then
+		// listing the runners fails too, and the job is left alone.
+		if _, err := fc.ListRunners(ctx, scope); err != nil {
+			log.Error(err, "checking that Forgejo removed the runner")
+			break
+		}
 		return ctrl.Result{}, r.setPhase(ctx, &er, actionsv1alpha1.EphemeralRunnerSucceeded,
 			"RunnerGone", "Forgejo removed the runner: its job finished or was cancelled")
 	case err != nil:
@@ -180,24 +185,24 @@ func statusInterval(er *actionsv1alpha1.EphemeralRunner, now time.Time) time.Dur
 	return runnerStatusInterval
 }
 
-// predecessorLeftovers reports whether the Secret or pod of a deleted runner
+// checkLeftovers returns an error while the Secret or pod of a deleted runner
 // with the same name (an earlier try at the same job) is still there. Kubernetes
 // removes them a moment after the runner; taking them over would give the new
 // runner a dead registration and a finished pod.
-func (r *EphemeralRunnerReconciler) predecessorLeftovers(ctx context.Context, er *actionsv1alpha1.EphemeralRunner) (bool, error) {
+func (r *EphemeralRunnerReconciler) checkLeftovers(ctx context.Context, er *actionsv1alpha1.EphemeralRunner) error {
 	if er.Status.PodName != "" {
-		return false, nil
+		return nil
 	}
-	for _, obj := range []client.Object{&corev1.Secret{}, &corev1.Pod{}} {
+	for kind, obj := range map[string]client.Object{"Secret": &corev1.Secret{}, "pod": &corev1.Pod{}} {
 		err := r.Get(ctx, client.ObjectKeyFromObject(er), obj)
 		if client.IgnoreNotFound(err) != nil {
-			return false, err
+			return err
 		}
 		if err == nil && !metav1.IsControlledBy(obj, er) {
-			return true, nil
+			return fmt.Errorf("a %s named %s that belongs to something else still exists", kind, er.Name)
 		}
 	}
-	return false, nil
+	return nil
 }
 
 // ensureRegistration registers the runner once and returns its uuid. The
@@ -415,13 +420,20 @@ func (r *EphemeralRunnerReconciler) event(obj runtime.Object, eventType, reason,
 	}
 }
 
+// runnerTerminated returns how the runner container ended, nil if it has not.
+func runnerTerminated(pod *corev1.Pod) *corev1.ContainerStateTerminated {
+	for _, cs := range pod.Status.ContainerStatuses {
+		if cs.Name == RunnerContainerName {
+			return cs.State.Terminated
+		}
+	}
+	return nil
+}
+
 // runnerTermination describes why the runner container ended.
 func runnerTermination(pod *corev1.Pod) string {
-	for _, cs := range pod.Status.ContainerStatuses {
-		if cs.Name == RunnerContainerName && cs.State.Terminated != nil {
-			t := cs.State.Terminated
-			return fmt.Sprintf("runner exited with code %d (%s) %s", t.ExitCode, t.Reason, t.Message)
-		}
+	if t := runnerTerminated(pod); t != nil {
+		return fmt.Sprintf("runner exited with code %d (%s) %s", t.ExitCode, t.Reason, t.Message)
 	}
 	if pod.Status.Message != "" {
 		return pod.Status.Message

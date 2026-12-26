@@ -99,9 +99,12 @@ func TestPlanScaleRetriesAWaitingJobAfterItsRunnerFailed(t *testing.T) {
 		runners := []*actionsv1alpha1.EphemeralRunner{
 			runnerFor("r-a", "a", "h", actionsv1alpha1.EphemeralRunnerFailed, age),
 		}
-		p := planScale([]forgejo.Job{waitingJob(1, "a")}, runners, 0, 10, "h", planNow)
+		p := planScale([]forgejo.Job{waitingJob(1, "a"), waitingJob(2, "b")}, runners, 0, 1, "h", planNow)
 		if got := names(p.Delete); !slices.Equal(got, want) {
 			t.Errorf("after %v: Delete = %v, want %v", age, got, want)
+		}
+		if len(p.BindJobs) != 1 || p.BindJobs[0].Handle != "b" {
+			t.Errorf("after %v: BindJobs = %v, want b: a's failed runner takes no slot", age, p.BindJobs)
 		}
 	}
 }

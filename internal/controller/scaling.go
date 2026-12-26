@@ -128,6 +128,11 @@ func planScale(
 	bound := map[string]bool{}
 	active, idle := 0, 0
 	for _, er := range runners {
+		// Runner names come from the job handle, so even a finished runner
+		// keeps its job from getting another one until it is deleted.
+		if er.Spec.JobHandle != "" {
+			bound[er.Spec.JobHandle] = true
+		}
 		if !er.DeletionTimestamp.IsZero() {
 			continue
 		}
@@ -155,9 +160,6 @@ func planScale(
 			idle++
 		case !waiting[er.Spec.JobHandle]:
 			p.CheckBound = append(p.CheckBound, er)
-		}
-		if er.Spec.JobHandle != "" {
-			bound[er.Spec.JobHandle] = true
 		}
 		active++
 	}

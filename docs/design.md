@@ -75,8 +75,8 @@ Each `pollInterval`:
    already have one, plus enough idle (handle-less) runners to reach
    `minRunners`. The total is capped at `maxRunners`, oldest jobs first.
 3. Create the missing EphemeralRunners. Delete finished ones (Failed ones
-   after an hour, so they can be inspected, or after a minute while their
-   job still waits, so that it gets a new runner) and idle runners with a stale
+   an hour after their creation, so they can be inspected, or a minute after
+   it while their job still waits, so that it gets a new runner) and idle runners with a stale
    `templateHash`.
 4. A bound runner whose job is no longer waiting, and which hasn't reported
    running it, may have lost it (cancelled, or taken by another runner).
