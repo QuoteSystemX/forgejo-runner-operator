@@ -315,30 +315,35 @@ var _ = Describe("EphemeralRunner controller", func() {
 		Expect(get(er).Status.Phase).To(Equal(actionsv1alpha1.EphemeralRunnerRegistered))
 	})
 
-	It("waits for the leftovers of an earlier runner with the same name", func() {
-		first := newRunner("linux-again1", "handle-11")
-		Expect(k8sClient.Create(ctx, first)).To(Succeed())
-		_, err := reconcileRunner(first)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(k8sClient.Delete(ctx, first)).To(Succeed())
-		_, err = reconcileRunner(first)
-		Expect(err).NotTo(HaveOccurred())
+	DescribeTable("waits for the leftovers of an earlier runner with the same name",
+		func(name string, first, last client.Object) {
+			old := newRunner(name, "handle-11")
+			Expect(k8sClient.Create(ctx, old)).To(Succeed())
+			_, err := reconcileRunner(old)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Delete(ctx, old)).To(Succeed())
+			_, err = reconcileRunner(old)
+			Expect(err).NotTo(HaveOccurred())
 
-		// envtest has no garbage collector, so the first runner's Secret and pod stay.
-		second := newRunner("linux-again1", "handle-11")
-		Expect(k8sClient.Create(ctx, second)).To(Succeed())
-		meta := metav1.ObjectMeta{Name: second.Name, Namespace: namespace}
-		for _, leftover := range []client.Object{&corev1.Secret{ObjectMeta: meta}, &corev1.Pod{ObjectMeta: meta}} {
-			_, err = reconcileRunner(second)
-			Expect(err).To(HaveOccurred())
-			Expect(get(second).Status.Reason).To(Equal("NameTaken"))
-			Expect(fake.registered()).To(Equal(1))
-			Expect(k8sClient.Delete(ctx, leftover, client.GracePeriodSeconds(0))).To(Succeed())
-		}
-		_, err = reconcileRunner(second)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(get(second).Status.RunnerID).To(BeEquivalentTo(2))
-	})
+			// envtest has no garbage collector, so the old runner's Secret and pod stay.
+			er := newRunner(name, "handle-11")
+			Expect(k8sClient.Create(ctx, er)).To(Succeed())
+			for _, leftover := range []client.Object{first, last} {
+				_, err = reconcileRunner(er)
+				Expect(err).To(HaveOccurred())
+				Expect(get(er).Status.Reason).To(Equal("NameTaken"))
+				Expect(fake.registered()).To(Equal(1))
+				leftover.SetName(name)
+				leftover.SetNamespace(namespace)
+				Expect(k8sClient.Delete(ctx, leftover, client.GracePeriodSeconds(0))).To(Succeed())
+			}
+			_, err = reconcileRunner(er)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(get(er).Status.RunnerID).To(BeEquivalentTo(2))
+		},
+		Entry("the pod goes last", "linux-again1", &corev1.Secret{}, &corev1.Pod{}),
+		Entry("the Secret goes last", "linux-again2", &corev1.Pod{}, &corev1.Secret{}),
+	)
 
 	It("deletes the Forgejo registration on deletion", func() {
 		er := newRunner("linux-del01", "handle-5")

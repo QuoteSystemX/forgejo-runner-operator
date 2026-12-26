@@ -193,13 +193,13 @@ func (r *EphemeralRunnerReconciler) checkLeftovers(ctx context.Context, er *acti
 	if er.Status.PodName != "" {
 		return nil
 	}
-	for kind, obj := range map[string]client.Object{"Secret": &corev1.Secret{}, "pod": &corev1.Pod{}} {
+	for _, obj := range []client.Object{&corev1.Secret{}, &corev1.Pod{}} {
 		err := r.Get(ctx, client.ObjectKeyFromObject(er), obj)
 		if client.IgnoreNotFound(err) != nil {
 			return err
 		}
 		if err == nil && !metav1.IsControlledBy(obj, er) {
-			return fmt.Errorf("a %s named %s that belongs to something else still exists", kind, er.Name)
+			return fmt.Errorf("%T %s of something else still exists", obj, er.Name)
 		}
 	}
 	return nil
