@@ -57,6 +57,9 @@ const (
 	// time metrics measure, and the pod is usually up within seconds.
 	jobPickupInterval = 2 * time.Second
 	jobPickupWindow   = 2 * time.Minute
+
+	// How often to look whether an earlier runner of the same name is cleaned up.
+	leftoversInterval = time.Second
 )
 
 // EphemeralRunnerReconciler registers one ephemeral Forgejo runner per
@@ -101,6 +104,14 @@ func (r *EphemeralRunnerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, nil
 	}
 
+	leftovers, err := r.predecessorLeftovers(ctx, &er)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if leftovers {
+		return ctrl.Result{RequeueAfter: leftoversInterval}, nil
+	}
+
 	fc, err := r.forgejoClient(ctx, &er)
 	if err != nil {
 		return ctrl.Result{}, r.fail(ctx, &er, "ForgejoUnavailable", err, true)
@@ -142,9 +153,11 @@ func (r *EphemeralRunnerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	runner, err := fc.GetRunner(ctx, scope, er.Status.RunnerID)
 	switch {
 	case forgejo.IsNotFound(err):
-		// Forgejo deletes ephemeral runners once their job is done; the
-		// pod exits shortly after.
-		log.V(1).Info("runner gone from Forgejo, waiting for the pod to exit")
+		// Forgejo deletes an ephemeral runner once its job is over. After a
+		// cancelled job the runner can no longer learn that and would run
+		// the job to its end, so don't wait for the pod to exit.
+		return ctrl.Result{}, r.setPhase(ctx, &er, actionsv1alpha1.EphemeralRunnerSucceeded,
+			"RunnerGone", "Forgejo removed the runner: its job finished or was cancelled")
 	case err != nil:
 		log.Error(err, "reading runner status from Forgejo")
 	case runner.Status == "active" && er.Status.Phase != actionsv1alpha1.EphemeralRunnerRunning:
@@ -165,6 +178,26 @@ func statusInterval(er *actionsv1alpha1.EphemeralRunner, now time.Time) time.Dur
 		return jobPickupInterval
 	}
 	return runnerStatusInterval
+}
+
+// predecessorLeftovers reports whether the Secret or pod of a deleted runner
+// with the same name (an earlier try at the same job) is still there. Kubernetes
+// removes them a moment after the runner; taking them over would give the new
+// runner a dead registration and a finished pod.
+func (r *EphemeralRunnerReconciler) predecessorLeftovers(ctx context.Context, er *actionsv1alpha1.EphemeralRunner) (bool, error) {
+	if er.Status.PodName != "" {
+		return false, nil
+	}
+	for _, obj := range []client.Object{&corev1.Secret{}, &corev1.Pod{}} {
+		err := r.Get(ctx, client.ObjectKeyFromObject(er), obj)
+		if client.IgnoreNotFound(err) != nil {
+			return false, err
+		}
+		if err == nil && !metav1.IsControlledBy(obj, er) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // ensureRegistration registers the runner once and returns its uuid. The

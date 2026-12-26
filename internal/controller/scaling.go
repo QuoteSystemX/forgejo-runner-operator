@@ -17,6 +17,10 @@ import (
 // inspected before the scale set deletes them.
 const failedRunnerRetention = time.Hour
 
+// failedRunnerRetryDelay replaces failedRunnerRetention while the runner's job
+// still waits: the job gets no new runner until the failed one is deleted.
+const failedRunnerRetryDelay = time.Minute
+
 // labelNames returns the names of forgejo-runner labels ("name:scheme://…").
 func labelNames(labels []string) []string {
 	names := make([]string, 0, len(labels))
@@ -128,8 +132,12 @@ func planScale(
 			continue
 		}
 		if finished(er) {
+			retention := failedRunnerRetention
+			if waiting[er.Spec.JobHandle] {
+				retention = failedRunnerRetryDelay
+			}
 			keep := er.Status.Phase == actionsv1alpha1.EphemeralRunnerFailed &&
-				now.Sub(er.CreationTimestamp.Time) < failedRunnerRetention
+				now.Sub(er.CreationTimestamp.Time) < retention
 			if !keep {
 				p.Delete = append(p.Delete, er)
 			}

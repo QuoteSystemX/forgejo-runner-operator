@@ -124,6 +124,13 @@ func (f *fakeForgejo) setRunnerStatus(id int64, status string) {
 	}
 }
 
+// removeRunner drops a runner the way Forgejo does when its job is over.
+func (f *fakeForgejo) removeRunner(id int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.runners, id)
+}
+
 func (f *fakeForgejo) wasDeleted(id int64) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()

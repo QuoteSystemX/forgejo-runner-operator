@@ -94,6 +94,18 @@ func TestPlanScaleDeletesFinishedRunners(t *testing.T) {
 	}
 }
 
+func TestPlanScaleRetriesAWaitingJobAfterItsRunnerFailed(t *testing.T) {
+	for age, want := range map[time.Duration][]string{30 * time.Second: nil, 2 * time.Minute: {"r-a"}} {
+		runners := []*actionsv1alpha1.EphemeralRunner{
+			runnerFor("r-a", "a", "h", actionsv1alpha1.EphemeralRunnerFailed, age),
+		}
+		p := planScale([]forgejo.Job{waitingJob(1, "a")}, runners, 0, 10, "h", planNow)
+		if got := names(p.Delete); !slices.Equal(got, want) {
+			t.Errorf("after %v: Delete = %v, want %v", age, got, want)
+		}
+	}
+}
+
 func TestPlanScaleReplacesOnlyIdleRunnersOnTemplateChange(t *testing.T) {
 	runners := []*actionsv1alpha1.EphemeralRunner{
 		runnerFor("idle-old", "", "old", actionsv1alpha1.EphemeralRunnerRegistered, time.Minute),
