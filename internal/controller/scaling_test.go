@@ -106,6 +106,9 @@ func TestPlanScaleLeavesNewJobsToIdleRunners(t *testing.T) {
 		"the running job is another idle runner's": {
 			1, []forgejo.Job{runs(1, "taken")}, []*actionsv1alpha1.EphemeralRunner{idle, busyIdle}, fresh, []string{"b"},
 		},
+		"a runner whose job is over is not a spare one": {
+			1, nil, []*actionsv1alpha1.EphemeralRunner{busyIdle}, fresh, []string{"a", "b"},
+		},
 		"the running job is a bound runner's": {
 			1, []forgejo.Job{runs(1, "own")}, []*actionsv1alpha1.EphemeralRunner{idle, busyBound}, fresh, []string{"b"},
 		},
@@ -124,6 +127,9 @@ func TestPlanScaleLeavesNewJobsToIdleRunners(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			jobs := append([]forgejo.Job{waitingJob(3, "b"), waitingJob(2, "a")}, tc.running...)
 			p := planScale(jobs, tc.runners, map[string]jobTimes{"a": tc.timesOfA, "b": fresh}, tc.minRunners, 10, "h", planNow)
+			if got := p.nextPoll(3 * time.Second); got != 3*time.Second {
+				t.Errorf("nextPoll = %v, want no later than usual", got)
+			}
 			if got := handles(p.BindJobs); !slices.Equal(got, tc.want) || p.LeftToIdle != 2-len(tc.want) {
 				t.Errorf("BindJobs = %v, LeftToIdle = %d, want %v", got, p.LeftToIdle, tc.want)
 			}
@@ -411,12 +417,15 @@ func TestPlanScaleReplacesOnlyIdleRunnersOnTemplateChange(t *testing.T) {
 
 func TestPlanScaleRetiresIdleRunnersAboveMin(t *testing.T) {
 	runners := []*actionsv1alpha1.EphemeralRunner{
-		runnerFor("idle-0", "", "h", actionsv1alpha1.EphemeralRunnerRegistered, time.Minute),
+		runnerFor("idle-0", "", "h", actionsv1alpha1.EphemeralRunnerPending, time.Minute),
+		runnerFor("idle-1", "", "h", actionsv1alpha1.EphemeralRunnerRegistered, time.Minute),
+		onlineIdle("idle-3", "h", actionsv1alpha1.EphemeralRunnerRegistered),
 		onlineIdle("idle-2", "h", actionsv1alpha1.EphemeralRunnerRegistered),
-		onlineIdle("idle-1", "h", actionsv1alpha1.EphemeralRunnerRegistered),
 		runnerFor("busy", "", "h", actionsv1alpha1.EphemeralRunnerRunning, time.Minute),
 	}
-	for minRunners, want := range map[int][]string{3: nil, 1: {"idle-2", "idle-0"}, 0: {"idle-1", "idle-2", "idle-0"}} {
+	for minRunners, want := range map[int][]string{
+		4: nil, 2: {"idle-1", "idle-0"}, 1: {"idle-3", "idle-1", "idle-0"}, 0: {"idle-2", "idle-3", "idle-1", "idle-0"},
+	} {
 		p := planScale(nil, runners, nil, minRunners, 10, "h", planNow)
 		if got := names(p.Retire); !slices.Equal(got, want) || p.NewIdle != 0 {
 			t.Errorf("min %d: Retire = %v, NewIdle = %d, want %v and 0", minRunners, got, p.NewIdle, want)

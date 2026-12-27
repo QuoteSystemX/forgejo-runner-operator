@@ -77,8 +77,8 @@ Each `pollInterval`:
    `minRunners`. The total is capped at `maxRunners`. A free slot goes to the
    repository with the fewest runners in the set, and there to its oldest job.
    Jobs known to be [held](#held-jobs) come after all others, except the one
-   being tried again. A new job is left to an online idle runner for the first
-   5 seconds.
+   being tried again. For its first 5 seconds, a new job is left to an
+   idle runner that is online.
 3. Create the missing EphemeralRunners. Delete finished ones (Failed ones
    an hour after their creation, so they can be inspected, or a minute after
    it while their job still waits, so that it gets a new runner). Of the

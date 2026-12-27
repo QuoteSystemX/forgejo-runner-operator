@@ -110,6 +110,17 @@ func online(er *actionsv1alpha1.EphemeralRunner) bool {
 	return meta.IsStatusConditionTrue(er.Status.Conditions, ConditionWaitingForJob)
 }
 
+// readiness orders idle runners by how close they are to taking a job.
+func readiness(er *actionsv1alpha1.EphemeralRunner) int {
+	switch {
+	case online(er):
+		return 2
+	case er.Status.Phase == actionsv1alpha1.EphemeralRunnerRegistered:
+		return 1
+	}
+	return 0
+}
+
 // newestFailedIdle returns the failed idle runner created last, or nil.
 func newestFailedIdle(runners []*actionsv1alpha1.EphemeralRunner) *actionsv1alpha1.EphemeralRunner {
 	var newest *actionsv1alpha1.EphemeralRunner
@@ -381,11 +392,8 @@ func planScale(
 	case need < 0:
 		// The same ones every time, and those that are ready stay.
 		slices.SortFunc(idle, func(a, b *actionsv1alpha1.EphemeralRunner) int {
-			if online(a) != online(b) {
-				if online(a) {
-					return -1
-				}
-				return 1
+			if a, b := readiness(a), readiness(b); a != b {
+				return cmp.Compare(b, a)
 			}
 			return cmp.Compare(a.Name, b.Name)
 		})
