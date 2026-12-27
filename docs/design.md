@@ -178,7 +178,8 @@ the repository of the job (an HMAC keyed by the shared secret), and the server
 scopes entries by repository. Pull request runs write under their own
 isolation key. The EphemeralRunner controller writes the server's URL into the
 runner's config, and the secret into the runner's credentials Secret, read
-through `secret_url: file:`. Job containers never see it.
+through `secret_url: file:`. In `Host` mode job steps run as the runner's user
+and can read it.
 
 The runner reference (`spec.cache` on the EphemeralRunner) is part of the
 template hash only when set, so turning the cache on replaces idle runners,

@@ -60,7 +60,7 @@ spec:
 
 Steps run directly in the runner container, with no Docker. The pod needs no privileges, but steps can only use the tools in the runner image. Build your own image `FROM code.forgejo.org/forgejo/runner` with what your jobs need (git, node for JavaScript actions, compilers, and so on).
 
-Because every job gets a fresh pod, host mode does not share state between jobs either.
+Because every job gets a fresh pod, host mode does not share state between jobs either, unless the set has a [cache](runnerscaleset.md#cache): its secret is readable by the steps.
 
 ## Not supported (yet)
 
