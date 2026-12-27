@@ -265,6 +265,27 @@ var _ = Describe("RunnerScaleSet controller", func() {
 		Expect(runners()[0].Name).To(Equal(busy))
 	})
 
+	It("leaves a new job to an idle runner for 5 seconds only", func() {
+		rss := newScaleSet(1, 3)
+		rss.Spec.PollInterval.Duration = time.Minute
+		Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+		reconcileSet(rss)
+		idle := runners()[0].DeepCopy()
+		idle.Status.Phase = actionsv1alpha1.EphemeralRunnerRegistered
+		meta.SetStatusCondition(&idle.Status.Conditions, metav1.Condition{
+			Type: ConditionWaitingForJob, Status: metav1.ConditionTrue, Reason: "Online",
+		})
+		Expect(k8sClient.Status().Update(ctx, idle)).To(Succeed())
+
+		fake.setJobs(job(1, "h-1"))
+		Expect(reconcileSet(rss).RequeueAfter).To(Equal(5 * time.Second))
+		Expect(runners()).To(HaveLen(1))
+
+		now = now.Add(5 * time.Second)
+		Expect(reconcileSet(rss).RequeueAfter).To(Equal(time.Minute))
+		Expect(runnerHandles()).To(ConsistOf("", "h-1"))
+	})
+
 	It("gives the slot of a job Forgejo holds back to another job", func() {
 		rss := newScaleSet(0, 1)
 		Expect(k8sClient.Create(ctx, rss)).To(Succeed())

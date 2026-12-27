@@ -7,6 +7,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	dto "github.com/prometheus/client_model/go"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -179,6 +180,12 @@ func TestStatusInterval(t *testing.T) {
 	}
 	idle := er.DeepCopy()
 	idle.Spec.JobHandle = ""
+	idleOnline := idle.DeepCopy()
+	meta.SetStatusCondition(&idleOnline.Status.Conditions, metav1.Condition{
+		Type: ConditionWaitingForJob, Status: metav1.ConditionTrue,
+	})
+	boundOnline := idleOnline.DeepCopy()
+	boundOnline.Spec.JobHandle = er.Spec.JobHandle
 	running := er.DeepCopy()
 	running.Status.Phase = actionsv1alpha1.EphemeralRunnerRunning
 
@@ -189,9 +196,11 @@ func TestStatusInterval(t *testing.T) {
 		want time.Duration
 	}{
 		{"bound, waiting for its job", er, 5 * time.Second, jobPickupInterval},
+		{"bound, online without its job", boundOnline, 5 * time.Second, jobPickupInterval},
 		{"bound, past the pickup window", er, jobPickupWindow, runnerStatusInterval},
 		{"bound, already running", running, 5 * time.Second, runnerStatusInterval},
-		{"idle", idle, 5 * time.Second, runnerStatusInterval},
+		{"idle, starting", idle, 5 * time.Second, jobPickupInterval},
+		{"idle, online", idleOnline, 5 * time.Second, runnerStatusInterval},
 	} {
 		if got := statusInterval(tc.er, created.Add(tc.age)); got != tc.want {
 			t.Errorf("%s: statusInterval = %v, want %v", tc.name, got, tc.want)

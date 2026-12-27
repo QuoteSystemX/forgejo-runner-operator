@@ -48,18 +48,19 @@ const (
 	// registers, so orphans can be found and swept.
 	ManagedByPrefix = "managed-by=forgejo-runner-operator/"
 
-	// ConditionWaitingForJob is True once Forgejo reports a runner created for
-	// a job online but without that job. Its transition time tells how long
-	// Forgejo has been holding the job back.
+	// ConditionWaitingForJob is True once Forgejo reports a runner online but
+	// without a job. If it was created for one, the transition time tells how
+	// long Forgejo has been holding that job back.
 	ConditionWaitingForJob = "WaitingForJob"
 
 	// How often a live runner's Forgejo status is refreshed.
 	runnerStatusInterval = 15 * time.Second
 
-	// While a runner created for a job has not been seen busy yet, its
-	// status is refreshed this often, for up to jobPickupWindow after its
-	// creation: the moment it starts the job is what the startup and queue
-	// time metrics measure, and the pod is usually up within seconds.
+	// While a runner created for a job has not been seen busy yet, or an idle
+	// one online, its status is refreshed this often, for up to
+	// jobPickupWindow after its creation: the moment it starts the job is what
+	// the startup and queue time metrics measure, and new jobs are left to idle
+	// runners that are online. The pod is usually up within seconds.
 	jobPickupInterval = 2 * time.Second
 	jobPickupWindow   = 2 * time.Minute
 )
@@ -175,11 +176,11 @@ func (r *EphemeralRunnerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			"Forgejo assigned a job to the runner"); err != nil {
 			return ctrl.Result{}, err
 		}
-	case runner.Status == "idle" && er.Spec.JobHandle != "" && er.Status.Phase != actionsv1alpha1.EphemeralRunnerRunning:
+	case runner.Status == "idle" && er.Status.Phase != actionsv1alpha1.EphemeralRunnerRunning:
 		base := client.MergeFrom(er.DeepCopy())
 		if meta.SetStatusCondition(&er.Status.Conditions, metav1.Condition{
 			Type: ConditionWaitingForJob, Status: metav1.ConditionTrue, Reason: "Online",
-			Message: "the runner is online and asks for its job", ObservedGeneration: er.Generation,
+			Message: "the runner is online and asks for a job", ObservedGeneration: er.Generation,
 		}) {
 			if err := r.Status().Patch(ctx, &er, base); err != nil {
 				return ctrl.Result{}, client.IgnoreNotFound(err)
@@ -192,7 +193,7 @@ func (r *EphemeralRunnerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 // statusInterval is how long to wait before refreshing a live runner's
 // Forgejo status.
 func statusInterval(er *actionsv1alpha1.EphemeralRunner, now time.Time) time.Duration {
-	if er.Spec.JobHandle != "" &&
+	if (er.Spec.JobHandle != "" || !online(er)) &&
 		er.Status.Phase != actionsv1alpha1.EphemeralRunnerRunning &&
 		now.Sub(er.CreationTimestamp.Time) < jobPickupWindow {
 		return jobPickupInterval

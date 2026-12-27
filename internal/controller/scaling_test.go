@@ -61,11 +61,79 @@ func TestPlanScaleBindsWaitingJobsOldestFirstUpToMax(t *testing.T) {
 
 func TestPlanScaleIgnoresRunningJobsAndDuplicates(t *testing.T) {
 	running := waitingJob(5, "e")
-	running.Status = "running"
+	running.Status = forgejo.JobStatusRunning
 	jobs := []forgejo.Job{waitingJob(1, "a"), waitingJob(1, "a"), running}
 	p := planScale(jobs, nil, nil, 0, 10, "h", planNow)
 	if got := handles(p.BindJobs); !slices.Equal(got, []string{"a"}) {
 		t.Errorf("BindJobs = %v", got)
+	}
+}
+
+func onlineIdle(name, hash string, phase actionsv1alpha1.EphemeralRunnerPhase) *actionsv1alpha1.EphemeralRunner {
+	er := runnerFor(name, "", hash, phase, time.Minute)
+	meta.SetStatusCondition(&er.Status.Conditions, metav1.Condition{Type: ConditionWaitingForJob, Status: metav1.ConditionTrue})
+	return er
+}
+
+func TestPlanScaleLeavesNewJobsToIdleRunners(t *testing.T) {
+	const registered, running = actionsv1alpha1.EphemeralRunnerRegistered, actionsv1alpha1.EphemeralRunnerRunning
+	idle := onlineIdle("idle-0", "h", registered)
+	starting := runnerFor("idle-1", "", "h", registered, time.Second)
+	busyIdle := onlineIdle("idle-2", "h", running)
+	outdated := onlineIdle("idle-3", "old", registered)
+	busyBound := runnerFor("r-own", "own", "h", running, time.Minute)
+	runs := func(id int64, handle string) forgejo.Job {
+		j := waitingJob(id, handle)
+		j.Status = forgejo.JobStatusRunning
+		return j
+	}
+	fresh := jobTimes{firstSeen: planNow.Add(-4 * time.Second)}
+
+	for name, tc := range map[string]struct {
+		minRunners int
+		running    []forgejo.Job
+		runners    []*actionsv1alpha1.EphemeralRunner
+		timesOfA   jobTimes
+		want       []string // of the waiting jobs a and b
+	}{
+		"the oldest job is left to the idle runner": {1, nil, []*actionsv1alpha1.EphemeralRunner{idle}, fresh, []string{"b"}},
+		"a starting runner takes no job yet":        {1, nil, []*actionsv1alpha1.EphemeralRunner{starting}, fresh, []string{"a", "b"}},
+		"an outdated runner is about to go":         {1, nil, []*actionsv1alpha1.EphemeralRunner{outdated}, fresh, []string{"a", "b"}},
+		"a runner above minRunners is about to go":  {0, nil, []*actionsv1alpha1.EphemeralRunner{idle}, fresh, []string{"a", "b"}},
+		"the idle runner has a job, its phase lags": {
+			1, []forgejo.Job{runs(1, "taken")}, []*actionsv1alpha1.EphemeralRunner{idle}, fresh, []string{"a", "b"},
+		},
+		"the running job is another idle runner's": {
+			1, []forgejo.Job{runs(1, "taken")}, []*actionsv1alpha1.EphemeralRunner{idle, busyIdle}, fresh, []string{"b"},
+		},
+		"a runner whose job is over is not a spare one": {
+			1, nil, []*actionsv1alpha1.EphemeralRunner{busyIdle}, fresh, []string{"a", "b"},
+		},
+		"the running job is a bound runner's": {
+			1, []forgejo.Job{runs(1, "own")}, []*actionsv1alpha1.EphemeralRunner{idle, busyBound}, fresh, []string{"b"},
+		},
+		"a bound runner's job doesn't hide a taken one": {
+			1, []forgejo.Job{runs(1, "own"), runs(5, "taken")}, []*actionsv1alpha1.EphemeralRunner{idle, busyBound},
+			fresh, []string{"a", "b"},
+		},
+		"the idle runner did not take the job in time": {
+			1, nil, []*actionsv1alpha1.EphemeralRunner{idle}, jobTimes{firstSeen: planNow.Add(-5 * time.Second)}, []string{"a"},
+		},
+		"the idle runner can't take a held job": {
+			1, nil, []*actionsv1alpha1.EphemeralRunner{idle}, jobTimes{firstSeen: fresh.firstSeen, held: planNow.Add(-time.Hour)},
+			[]string{"a"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			jobs := append([]forgejo.Job{waitingJob(3, "b"), waitingJob(2, "a")}, tc.running...)
+			p := planScale(jobs, tc.runners, map[string]jobTimes{"a": tc.timesOfA, "b": fresh}, tc.minRunners, 10, "h", planNow)
+			if got := p.nextPoll(3 * time.Second); got != 3*time.Second {
+				t.Errorf("nextPoll = %v, want no later than usual", got)
+			}
+			if got := handles(p.BindJobs); !slices.Equal(got, tc.want) || p.LeftToIdle != 2-len(tc.want) {
+				t.Errorf("BindJobs = %v, LeftToIdle = %d, want %v", got, p.LeftToIdle, tc.want)
+			}
+		})
 	}
 }
 
@@ -350,11 +418,14 @@ func TestPlanScaleReplacesOnlyIdleRunnersOnTemplateChange(t *testing.T) {
 func TestPlanScaleRetiresIdleRunnersAboveMin(t *testing.T) {
 	runners := []*actionsv1alpha1.EphemeralRunner{
 		runnerFor("idle-0", "", "h", actionsv1alpha1.EphemeralRunnerPending, time.Minute),
-		runnerFor("idle-2", "", "h", actionsv1alpha1.EphemeralRunnerRegistered, time.Minute),
 		runnerFor("idle-1", "", "h", actionsv1alpha1.EphemeralRunnerRegistered, time.Minute),
+		onlineIdle("idle-3", "h", actionsv1alpha1.EphemeralRunnerRegistered),
+		onlineIdle("idle-2", "h", actionsv1alpha1.EphemeralRunnerRegistered),
 		runnerFor("busy", "", "h", actionsv1alpha1.EphemeralRunnerRunning, time.Minute),
 	}
-	for minRunners, want := range map[int][]string{3: nil, 1: {"idle-2", "idle-0"}, 0: {"idle-1", "idle-2", "idle-0"}} {
+	for minRunners, want := range map[int][]string{
+		4: nil, 2: {"idle-1", "idle-0"}, 1: {"idle-3", "idle-1", "idle-0"}, 0: {"idle-2", "idle-3", "idle-1", "idle-0"},
+	} {
 		p := planScale(nil, runners, nil, minRunners, 10, "h", planNow)
 		if got := names(p.Retire); !slices.Equal(got, want) || p.NewIdle != 0 {
 			t.Errorf("min %d: Retire = %v, NewIdle = %d, want %v and 0", minRunners, got, p.NewIdle, want)
