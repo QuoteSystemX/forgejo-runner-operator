@@ -22,8 +22,11 @@ const runnersNamespace = "e2e-runners"
 
 // runnerSpecs runs a workflow on a real Forgejo. It needs the deployed manager.
 func runnerSpecs() {
+	tryKubectl := func(args ...string) (string, error) {
+		return utils.Run(exec.Command("kubectl", append([]string{"-n", runnersNamespace}, args...)...))
+	}
 	kubectl := func(args ...string) string {
-		out, err := utils.Run(exec.Command("kubectl", append([]string{"-n", runnersNamespace}, args...)...))
+		out, err := tryKubectl(args...)
 		ExpectWithOffset(1, err).NotTo(HaveOccurred())
 		return out
 	}
@@ -40,10 +43,11 @@ func runnerSpecs() {
 		}
 		for _, args := range [][]string{
 			{"get", "runnerscalesets,ephemeralrunners,pods,pvc", "-o", "wide"},
+			{"describe", "pods"},
 			{"get", "events", "--sort-by=.lastTimestamp"},
 			{"logs", "forgejo", "--tail=50"},
 		} {
-			out, _ := utils.Run(exec.Command("kubectl", append([]string{"-n", runnersNamespace}, args...)...))
+			out, _ := tryKubectl(args...)
 			_, _ = fmt.Fprintln(GinkgoWriter, out)
 		}
 	})
@@ -60,15 +64,15 @@ func runnerSpecs() {
 		forgejo("create", "--admin", "--username", "e2e", "--random-password", "--email", "e2e@example.com",
 			"--must-change-password=false")
 		token := strings.TrimSpace(forgejo("generate-access-token", "--username", "e2e", "--scopes", "all", "--raw"))
-		api := func(method, path string, body any) string {
+		curl := []string{"exec", "forgejo", "--", "curl", "-sS", "--fail-with-body",
+			"-H", "Authorization: token " + token, "-H", "Content-Type: application/json"}
+		post := func(path string, body any) {
 			data, err := json.Marshal(body)
 			Expect(err).NotTo(HaveOccurred())
-			return kubectl("exec", "forgejo", "--", "curl", "-sS", "--fail-with-body", "-X", method,
-				"-H", "Authorization: token "+token, "-H", "Content-Type: application/json",
-				"-d", string(data), "http://localhost:3000/api/v1"+path)
+			kubectl(append(curl, "-d", string(data), "http://localhost:3000/api/v1"+path)...)
 		}
-		api("POST", "/orgs", map[string]any{"username": "acme"})
-		api("POST", "/orgs/acme/repos", map[string]any{"name": "app", "private": true, "auto_init": true})
+		post("/orgs", map[string]any{"username": "acme"})
+		post("/orgs/acme/repos", map[string]any{"name": "app", "private": true, "auto_init": true})
 
 		By("creating the scale sets")
 		kubectl("create", "secret", "generic", "forgejo-token", "--from-literal=token="+token)
@@ -78,19 +82,23 @@ func runnerSpecs() {
 		By("pushing a workflow")
 		workflow, err := os.ReadFile("test/e2e/testdata/workflow.yaml")
 		Expect(err).NotTo(HaveOccurred())
-		api("POST", "/repos/acme/app/contents/.forgejo/workflows/e2e.yaml", map[string]any{
+		post("/repos/acme/app/contents/.forgejo/workflows/e2e.yaml", map[string]any{
 			"message": "add a workflow", "content": base64.StdEncoding.EncodeToString(workflow),
 		})
 
 		By("waiting for its jobs")
-		Eventually(func() string {
+		Eventually(func(g Gomega) {
+			out, err := tryKubectl(append(curl, "http://localhost:3000/api/v1/repos/acme/app/actions/runs")...)
+			g.Expect(err).NotTo(HaveOccurred())
 			var runs struct {
 				Runs []struct{ Status string } `json:"workflow_runs"`
 			}
-			Expect(json.Unmarshal([]byte(api("GET", "/repos/acme/app/actions/runs", nil)), &runs)).To(Succeed())
-			Expect(runs.Runs).To(HaveLen(1))
-			Expect(runs.Runs[0].Status).NotTo(Equal("failure"))
-			return runs.Runs[0].Status
-		}, 8*time.Minute, 5*time.Second).Should(Equal("success"))
+			g.Expect(json.Unmarshal([]byte(out), &runs)).To(Succeed())
+			g.Expect(runs.Runs).To(HaveLen(1))
+			if runs.Runs[0].Status == "failure" {
+				StopTrying("a job failed").Now()
+			}
+			g.Expect(runs.Runs[0].Status).To(Equal("success"))
+		}, 8*time.Minute, 5*time.Second).Should(Succeed())
 	})
 }
