@@ -1351,7 +1351,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (controller) (rate(controller_runtime_reconcile_errors_total{controller=~\"runnerscaleset|ephemeralrunner\"}[$__rate_interval]))",
+          "expr": "sum by (controller) (rate(controller_runtime_reconcile_errors_total{job=~\"$job\", controller=~\"runnerscaleset|ephemeralrunner\"}[$__rate_interval]))",
           "legendFormat": "{{controller}}",
           "refId": "A",
           "range": true
@@ -1411,7 +1411,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.95, sum by (controller, le) (rate(controller_runtime_reconcile_time_seconds_bucket{controller=~\"runnerscaleset|ephemeralrunner\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (controller, le) (rate(controller_runtime_reconcile_time_seconds_bucket{job=~\"$job\", controller=~\"runnerscaleset|ephemeralrunner\"}[$__rate_interval])))",
           "legendFormat": "{{controller}}",
           "refId": "A",
           "range": true
@@ -1471,7 +1471,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (name) (workqueue_depth{name=~\"runnerscaleset|ephemeralrunner\"})",
+          "expr": "sum by (name) (workqueue_depth{job=~\"$job\", name=~\"runnerscaleset|ephemeralrunner\"})",
           "legendFormat": "{{name}}",
           "refId": "A",
           "range": true
@@ -1562,6 +1562,38 @@
         "options": [],
         "hide": 0,
         "regex": ""
+      },
+      {
+        "name": "job",
+        "label": "Job",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS_PROMETHEUS}"
+        },
+        "query": {
+          "query": "label_values(forgejo_runner_operator_scaleset_max_runners, job)",
+          "refId": "StandardVariableQuery",
+          "qryType": 1
+        },
+        "definition": "label_values(forgejo_runner_operator_scaleset_max_runners, job)",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [],
+        "hide": 2,
+        "regex": "",
+        "description": "The operator's scrape job. Keeps other controllers with the same names, such as ARC's, out of the Controller panels."
       },
       {
         "name": "window",
