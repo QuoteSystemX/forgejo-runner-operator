@@ -21,27 +21,70 @@ func TestJobTracker(t *testing.T) {
 	t1 := t0.Add(time.Minute)
 
 	seen := tr.update(key, []forgejo.Job{waitingJob(1, "a"), waitingJob(2, "b")}, t0)
-	if !seen["a"].Equal(t0) || !seen["b"].Equal(t0) {
+	if !seen["a"].firstSeen.Equal(t0) || !seen["b"].firstSeen.Equal(t0) {
 		t.Fatalf("first poll: %v", seen)
 	}
 
-	// "a" keeps its first-seen time, "b" is gone, "c" is new; a running job
+	// "a" keeps its first-seen time, "b" has just gone, "c" is new; a running job
 	// is not waiting.
 	running := forgejo.Job{ID: 4, Handle: "d", Status: "running"}
 	seen = tr.update(key, []forgejo.Job{waitingJob(1, "a"), waitingJob(3, "c"), running}, t1)
-	if len(seen) != 2 || !seen["a"].Equal(t0) || !seen["c"].Equal(t1) {
+	if len(seen) != 3 || !seen["a"].firstSeen.Equal(t0) || !seen["b"].gone.Equal(t1) || !seen["c"].firstSeen.Equal(t1) {
 		t.Fatalf("second poll: %v", seen)
 	}
 
-	// A job that comes back after going away counts from its return.
+	// A job that comes back after going away for long counts from its return.
+	t1 = t1.Add(boundRunnerGrace)
+	if seen = tr.update(key, nil, t1); len(seen) != 2 {
+		t.Fatalf("b is still known: %v", seen)
+	}
 	seen = tr.update(key, []forgejo.Job{waitingJob(2, "b")}, t1)
-	if !seen["b"].Equal(t1) {
+	if !seen["b"].firstSeen.Equal(t1) {
 		t.Fatalf("third poll: %v", seen)
 	}
 
+	// A job that has just stopped waiting is remembered, with when it was held.
+	tr.markHeld(key, "b", t1)
+	t2 := t1.Add(time.Second)
+	seen = tr.update(key, nil, t2)
+	if want := (jobTimes{firstSeen: t1, gone: t2, held: t1}); seen["b"] != want {
+		t.Fatalf("fourth poll: %v, want %v", seen["b"], want)
+	}
+
 	tr.forget(key)
-	if _, ok := tr.firstSeen[key]; ok {
+	if _, ok := tr.jobs[key]; ok {
 		t.Fatal("forget kept the scale set")
+	}
+}
+
+func TestJobTrackerReleasesTheNextHeldJobWhenARunFinishes(t *testing.T) {
+	inRun := func(repo, run int64, handle string) forgejo.Job {
+		j := waitingJob(run*10, handle)
+		j.RepoID, j.RunID = repo, run
+		return j
+	}
+	key := types.NamespacedName{Namespace: "ns", Name: "set"}
+	held := []forgejo.Job{inRun(1, 5, "b"), inRun(1, 4, "a"), inRun(2, 6, "other")}
+	held[2].ID = 1
+	for _, tc := range []struct {
+		name     string
+		finished forgejo.Job
+		want     map[string]bool
+	}{
+		{"an earlier run", inRun(1, 3, "x"), map[string]bool{"a": false, "b": true, "other": true}},
+		{"a later run", inRun(1, 7, "x"), map[string]bool{"a": true, "b": true, "other": true}},
+	} {
+		var tr jobTracker
+		tr.update(key, append([]forgejo.Job{tc.finished}, held...), planNow)
+		for _, j := range held {
+			tr.markHeld(key, j.Handle, planNow)
+		}
+		times := tr.update(key, held, planNow)
+		for handle, want := range tc.want {
+			if got := !times[handle].held.IsZero(); got != want {
+				t.Errorf("%s: %s held = %v, want %v", tc.name, handle, got, want)
+			}
+		}
 	}
 }
 

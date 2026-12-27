@@ -61,6 +61,7 @@ type Job struct {
 	ID      int64    `json:"id"`
 	Attempt int64    `json:"attempt"`
 	Handle  string   `json:"handle"`
+	RunID   int64    `json:"run_id"`
 	RepoID  int64    `json:"repo_id"`
 	OwnerID int64    `json:"owner_id"`
 	Name    string   `json:"name"`

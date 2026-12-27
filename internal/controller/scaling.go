@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"k8s.io/apimachinery/pkg/api/meta"
 
 	actionsv1alpha1 "github.com/duchaineo1/forgejo-runner-operator/api/v1alpha1"
 	"github.com/duchaineo1/forgejo-runner-operator/internal/forgejo"
@@ -20,6 +23,15 @@ const failedRunnerRetention = time.Hour
 // failedRunnerRetryDelay replaces failedRunnerRetention while the runner's job
 // still waits: the job gets no new runner until the failed one is deleted.
 const failedRunnerRetryDelay = time.Minute
+
+// heldAfter is how long a runner must have been online without its job for the
+// job to count as held back by Forgejo. Runners ask for it every 2 seconds.
+const heldAfter = 10 * time.Second
+
+// heldRetryDelay is how long after the last runner of a held job was given up a
+// scale set without a slot to spare tries a held job again. It counts for the
+// set, not the job: many held jobs must not take the slots of all others.
+const heldRetryDelay = time.Minute
 
 // labelNames returns the names of forgejo-runner labels ("name:scheme://…").
 func labelNames(labels []string) []string {
@@ -87,6 +99,67 @@ func finished(er *actionsv1alpha1.EphemeralRunner) bool {
 		er.Status.Phase == actionsv1alpha1.EphemeralRunnerFailed
 }
 
+// heldBack reports whether Forgejo keeps a bound runner's job from it, as it
+// does with a job whose concurrency group is busy.
+func heldBack(er *actionsv1alpha1.EphemeralRunner, now time.Time) bool {
+	c := meta.FindStatusCondition(er.Status.Conditions, ConditionWaitingForJob)
+	return c != nil && now.Sub(c.LastTransitionTime.Time) >= heldAfter
+}
+
+// takeFair takes up to n jobs, each time the oldest job of a repository with
+// the fewest runners, and counts them in repoRunners. jobs must be sorted
+// oldest first.
+func takeFair(jobs []forgejo.Job, n int, repoRunners map[int64]int) (taken, left []forgejo.Job) {
+	left = slices.Clone(jobs)
+	for len(taken) < n && len(left) > 0 {
+		next := 0
+		for i, j := range left {
+			if repoRunners[j.RepoID] < repoRunners[left[next].RepoID] {
+				next = i
+			}
+		}
+		repoRunners[left[next].RepoID]++
+		taken = append(taken, left[next])
+		left = slices.Delete(left, next, next+1)
+	}
+	return taken, left
+}
+
+// pickJobs chooses which jobs get the free slots, and returns how many slots
+// more it needs from runners of held jobs. mayRetry says a job that was held
+// before may be tried although others need the slots.
+func pickJobs(
+	jobs []forgejo.Job, times map[string]jobTimes, free int, repoRunners map[int64]int, mayRetry bool,
+) (picked []forgejo.Job, short int) {
+	var ready, wasHeld []forgejo.Job
+	for _, j := range jobs {
+		if times[j.Handle].held.IsZero() {
+			ready = append(ready, j)
+		} else {
+			wasHeld = append(wasHeld, j)
+		}
+	}
+	// The one tried longest ago goes first.
+	slices.SortStableFunc(wasHeld, func(a, b forgejo.Job) int {
+		return times[a.Handle].held.Compare(times[b.Handle].held)
+	})
+	if len(wasHeld) > 0 && free <= len(ready) && mayRetry {
+		// Without this no held job would get a slot, and one that Forgejo
+		// has released would wait for as long as the others need them all.
+		if free == 0 {
+			return nil, max(len(ready), 1)
+		}
+		picked = append(picked, wasHeld[0])
+		repoRunners[wasHeld[0].RepoID]++
+		wasHeld = wasHeld[1:]
+		free--
+	}
+	taken, left := takeFair(ready, free, repoRunners)
+	picked = append(picked, taken...)
+	free -= len(taken)
+	return append(picked, wasHeld[:min(free, len(wasHeld))]...), len(left)
+}
+
 // scalePlan is what one reconcile of a RunnerScaleSet should change.
 type scalePlan struct {
 	// BindJobs are waiting jobs that get a new runner bound to their handle.
@@ -101,32 +174,48 @@ type scalePlan struct {
 	// runner, or it was cancelled; the caller asks Forgejo before deleting.
 	CheckBound []*actionsv1alpha1.EphemeralRunner
 
+	// Release are bound runners to remove because Forgejo holds their job
+	// back while other jobs need the slot.
+	Release []*actionsv1alpha1.EphemeralRunner
+
 	// For status.
 	Waiting, Current, Idle, Running int
 }
 
 // planScale decides how a scale set moves towards its waiting jobs. jobs must
-// already be filtered to the ones the set can serve.
+// already be filtered to the ones the set can serve. times is what is known
+// about them, by handle.
+//
+// Forgejo doesn't tell which waiting jobs it holds back, so a runner finds out
+// by asking for its job. Held jobs may use slots nobody else needs, and start at
+// once when released. While other jobs wait, their runners go, and the held jobs
+// are tried again one at a time.
 func planScale(
-	jobs []forgejo.Job, runners []*actionsv1alpha1.EphemeralRunner,
+	jobs []forgejo.Job, runners []*actionsv1alpha1.EphemeralRunner, times map[string]jobTimes,
 	minRunners, maxRunners int, hash string, now time.Time,
 ) scalePlan {
 	var p scalePlan
 
 	waiting := map[string]bool{}
+	repoOf := map[string]int64{}
 	var waitingJobs []forgejo.Job
 	for _, j := range jobs {
+		repoOf[j.Handle] = j.RepoID
 		if j.Status == forgejo.JobStatusWaiting && j.Handle != "" && !waiting[j.Handle] {
 			waiting[j.Handle] = true
 			waitingJobs = append(waitingJobs, j)
 		}
 	}
 	p.Waiting = len(waitingJobs)
-	// Oldest job first, so a capped set works through the queue in order.
-	slices.SortFunc(waitingJobs, func(a, b forgejo.Job) int { return int(a.ID - b.ID) })
+	// Oldest job first, so a capped set works through each repository's queue
+	// in order.
+	slices.SortFunc(waitingJobs, func(a, b forgejo.Job) int { return cmp.Compare(a.ID, b.ID) })
 
 	bound := map[string]bool{}
 	active, idle := 0, 0
+	repoRunners := map[int64]int{}
+	var held []*actionsv1alpha1.EphemeralRunner
+	retrying := false // a runner is trying a job that was held before
 	for _, er := range runners {
 		// Runner names come from the job handle, so even a finished runner
 		// keeps its job from getting another one until it is deleted.
@@ -160,24 +249,45 @@ func planScale(
 			idle++
 		case !waiting[er.Spec.JobHandle]:
 			p.CheckBound = append(p.CheckBound, er)
+		case heldBack(er, now):
+			held = append(held, er)
+			active++
+			continue
+		case !times[er.Spec.JobHandle].held.IsZero():
+			retrying = true
+		}
+		if repo, ok := repoOf[er.Spec.JobHandle]; ok {
+			repoRunners[repo]++
 		}
 		active++
 	}
 	p.Idle = idle
 	p.Current = active
 
-	free := maxRunners - active
+	var unbound []forgejo.Job
+	// Of all jobs: the last one tried is still bound while its runner is being
+	// deleted.
+	var lastTry time.Time
 	for _, j := range waitingJobs {
-		if free <= 0 {
-			break
+		if held := times[j.Handle].held; held.After(lastTry) {
+			lastTry = held
 		}
 		if !bound[j.Handle] {
-			p.BindJobs = append(p.BindJobs, j)
-			free--
+			unbound = append(unbound, j)
 		}
 	}
+	free := max(maxRunners-active, 0)
+	var short int
+	mayRetry := !retrying && now.Sub(lastTry) >= heldRetryDelay
+	p.BindJobs, short = pickJobs(unbound, times, free, repoRunners, mayRetry)
+	free -= len(p.BindJobs)
+	// The newest jobs give way first: Forgejo releases the oldest one next.
+	slices.SortFunc(held, func(a, b *actionsv1alpha1.EphemeralRunner) int {
+		return cmp.Compare(b.Spec.JobID, a.Spec.JobID)
+	})
+	p.Release = held[:min(short, len(held))]
 	if need := minRunners - idle; need > 0 {
-		p.NewIdle = min(need, max(free, 0))
+		p.NewIdle = min(need, free)
 	}
 	return p
 }

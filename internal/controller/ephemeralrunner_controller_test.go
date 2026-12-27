@@ -25,6 +25,7 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -233,6 +234,24 @@ var _ = Describe("EphemeralRunner controller", func() {
 		_, err = reconcileRunner(er)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(get(er).Status.Phase).To(Equal(actionsv1alpha1.EphemeralRunnerSucceeded))
+	})
+
+	It("records since when a runner has been online without its job", func() {
+		bound, idle := newRunner("linux-wait1", "handle-w"), newRunner("linux-idle-9", "")
+		for i, er := range []*actionsv1alpha1.EphemeralRunner{bound, idle} {
+			Expect(k8sClient.Create(ctx, er)).To(Succeed())
+			_, err := reconcileRunner(er)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = reconcileRunner(er)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(meta.FindStatusCondition(get(er).Status.Conditions, ConditionWaitingForJob)).To(BeNil(), "still offline")
+
+			fake.setRunnerStatus(int64(i+1), "idle")
+			_, err = reconcileRunner(er)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(meta.IsStatusConditionTrue(get(bound).Status.Conditions, ConditionWaitingForJob)).To(BeTrue())
+		Expect(meta.FindStatusCondition(get(idle).Status.Conditions, ConditionWaitingForJob)).To(BeNil())
 	})
 
 	It("marks the runner Failed when the runner exits non-zero", func() {
