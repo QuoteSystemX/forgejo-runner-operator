@@ -42,6 +42,22 @@ const (
 	runnerUID = 1000
 
 	defaultDinDImage = "docker:29-dind"
+
+	// defaultJobImage has git, curl, jq and Node.js, and needs no login.
+	defaultJobImage = "ghcr.io/actions/actions-runner:2.339.1"
+	// jobImageUID is the user of defaultJobImage and of images built on it.
+	jobImageUID = 1001
+
+	runnerBinaryVolume    = "runner-binary"
+	runnerBinaryDir       = "/run/forgejo-runner-bin"
+	runnerBinaryContainer = "runner-binary"
+
+	pullSecretVolume = "image-pull-secret"
+	pullSecretDir    = "/run/image-pull-secret" // #nosec G101 -- a mount path
+
+	// hostModeStart puts the Node.js that defaultJobImage keeps off the PATH at
+	// its end, for JavaScript actions. An image's own node comes first.
+	hostModeStart = `PATH="$PATH:/home/runner/externals/node24/bin" exec "$0" "$@"`
 )
 
 // buildRunnerPod returns the pod that runs er's single job. uuid is the
@@ -86,6 +102,10 @@ func buildRunnerPod(er *actionsv1alpha1.EphemeralRunner, uuid string) *corev1.Po
 		spec.SecurityContext.FSGroup = ptr.To[int64](runnerUID)
 	}
 
+	if ref := er.Spec.ImagePullSecretRef; ref != nil {
+		spec.ImagePullSecrets = append(spec.ImagePullSecrets, *ref)
+	}
+
 	runner := runnerContainer(er, uuid, findRunnerContainer(spec.Containers))
 	spec.Containers = upsertContainer(spec.Containers, runner)
 
@@ -99,7 +119,29 @@ func buildRunnerPod(er *actionsv1alpha1.EphemeralRunner, uuid string) *corev1.Po
 		})
 	}
 
-	if er.Spec.ContainerMode != actionsv1alpha1.ContainerModeHost {
+	if er.Spec.ContainerMode == actionsv1alpha1.ContainerModeHost {
+		spec.Volumes = append(spec.Volumes, corev1.Volume{
+			Name: runnerBinaryVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+		})
+		spec.InitContainers = append(spec.InitContainers, corev1.Container{
+			Name:            runnerBinaryContainer,
+			Image:           er.Spec.RunnerImage,
+			Command:         []string{"sh", "-c", `cp "$(command -v forgejo-runner)" ` + runnerBinaryDir},
+			Resources:       runner.Resources,
+			SecurityContext: restrictedContext(runnerUID),
+			VolumeMounts:    []corev1.VolumeMount{{Name: runnerBinaryVolume, MountPath: runnerBinaryDir}},
+		})
+	} else {
+		if ref := er.Spec.ImagePullSecretRef; ref != nil {
+			spec.Volumes = append(spec.Volumes, corev1.Volume{
+				Name: pullSecretVolume,
+				VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+					SecretName:  ref.Name,
+					Items:       []corev1.KeyToPath{{Key: corev1.DockerConfigJsonKey, Path: "config.json"}},
+					DefaultMode: ptr.To[int32](0o440),
+				}},
+			})
+		}
 		spec.Volumes = append(spec.Volumes,
 			corev1.Volume{Name: dindSocketVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 			corev1.Volume{Name: dindStorageVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
@@ -117,17 +159,29 @@ func runnerContainer(er *actionsv1alpha1.EphemeralRunner, uuid string, base *cor
 	if base != nil {
 		c = *base.DeepCopy()
 	}
-	if c.Image == "" {
-		c.Image = er.Spec.RunnerImage
+	hostMode := er.Spec.ContainerMode == actionsv1alpha1.ContainerModeHost
+	uid := int64(runnerUID)
+	args := []string{"forgejo-runner"}
+	if hostMode {
+		uid = jobImageUID
+		args = []string{"sh", "-c", hostModeStart, runnerBinaryDir + "/forgejo-runner"}
 	}
-	args := []string{
-		"forgejo-runner",
-		"--config", credentialsPath + "/" + SecretKeyConfig,
+	switch {
+	case c.Image != "":
+	case !hostMode:
+		c.Image = er.Spec.RunnerImage
+	case er.Spec.JobImage != "":
+		c.Image = er.Spec.JobImage
+	default:
+		c.Image = defaultJobImage
+	}
+	args = append(args,
+		"--config", credentialsPath+"/"+SecretKeyConfig,
 		"one-job",
 		"--url", er.Spec.Forgejo.URL,
 		"--uuid", uuid,
-		"--token-url", "file:" + credentialsPath + "/" + SecretKeyToken,
-	}
+		"--token-url", "file:"+credentialsPath+"/"+SecretKeyToken,
+	)
 	for _, l := range er.Spec.Labels {
 		args = append(args, "--label", l)
 	}
@@ -148,20 +202,35 @@ func runnerContainer(er *actionsv1alpha1.EphemeralRunner, uuid string, base *cor
 		// Go reads every directory in SSL_CERT_DIR, so the system CAs stay trusted.
 		c.Env = append(c.Env, corev1.EnvVar{Name: "SSL_CERT_DIR", Value: "/etc/ssl/certs:" + caDir})
 	}
-	if er.Spec.ContainerMode != actionsv1alpha1.ContainerModeHost {
+	if hostMode {
+		c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{
+			Name: runnerBinaryVolume, MountPath: runnerBinaryDir, ReadOnly: true,
+		})
+	} else {
+		if er.Spec.ImagePullSecretRef != nil {
+			c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{
+				Name: pullSecretVolume, MountPath: pullSecretDir, ReadOnly: true,
+			})
+			c.Env = append(c.Env, corev1.EnvVar{Name: "DOCKER_CONFIG", Value: pullSecretDir})
+		}
 		c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{Name: dindSocketVolume, MountPath: dindSocketDir})
 		c.Env = append(c.Env, corev1.EnvVar{Name: "DOCKER_HOST", Value: "unix://" + dindSocketDir + "/docker.sock"})
 	}
 	if c.SecurityContext == nil {
-		c.SecurityContext = &corev1.SecurityContext{
-			RunAsNonRoot:             ptr.To(true),
-			RunAsUser:                ptr.To[int64](runnerUID),
-			AllowPrivilegeEscalation: ptr.To(false),
-			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
-			SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
-		}
+		c.SecurityContext = restrictedContext(uid)
 	}
 	return c
+}
+
+// restrictedContext runs a container as uid with no way to gain privileges.
+func restrictedContext(uid int64) *corev1.SecurityContext {
+	return &corev1.SecurityContext{
+		RunAsNonRoot:             ptr.To(true),
+		RunAsUser:                ptr.To(uid),
+		AllowPrivilegeEscalation: ptr.To(false),
+		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+		SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+	}
 }
 
 func dindContainer(cfg *actionsv1alpha1.DinDConfig) corev1.Container {

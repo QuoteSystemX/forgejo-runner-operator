@@ -1,0 +1,49 @@
+# The values are the spec of a RunnerScaleSet, named after the release. Every
+# field works here, also those not listed:
+# https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/docs/runnerscaleset.md
+
+forgejo:
+  # URL of the Forgejo instance, as the pods reach it.
+  url: ""
+  # Whose jobs to run. Kinds: Instance, Organization, User, Repository.
+  scope:
+    kind: Instance
+    # owner: my-org
+    # repository: my-repo
+  # Secret in the release's namespace with the Forgejo token under the key "token".
+  tokenSecretRef:
+    name: forgejo-token
+
+# What workflows put in runs-on, with the scheme ":host" for containerMode Host:
+#   labels: ["k8s:host"]
+labels: []
+
+minRunners: 0
+maxRunners: 10
+
+# Host: steps run in jobImage, without Docker. DinD: every job gets its own
+# Docker daemon in a privileged container and runs in the image its label names,
+# such as "k8s:docker://node:24-bookworm".
+containerMode: Host
+
+# Image for Host mode. By default GitHub's public runner image, which needs no
+# login. The operator adds forgejo-runner to any image.
+# jobImage: ghcr.io/actions/actions-runner:2.339.1
+
+# Secret with the login for private images (type kubernetes.io/dockerconfigjson),
+# in the release's namespace. Works in both modes.
+# imagePullSecretRef:
+#   name: registry-login
+
+# Shared actions/cache server.
+# cache:
+#   size: 10Gi
+
+# Pod settings: resources of the container "runner", node selection and so on.
+# template:
+#   spec:
+#     containers:
+#       - name: runner
+#         resources:
+#           requests: {cpu: "1", memory: 2Gi}
+#           limits: {cpu: "2", memory: 4Gi}

@@ -119,28 +119,31 @@ jobs:
         run: |
           VERSION=${TAG#v}
           
-          # Update Chart.yaml
-          yq eval -i ".version = \"$VERSION\"" dist/chart/Chart.yaml
-          yq eval -i ".appVersion = \"$TAG\"" dist/chart/Chart.yaml
+          for chart in dist/chart dist/scale-set-chart; do
+            yq eval -i ".version = \"$VERSION\"" $chart/Chart.yaml
+            yq eval -i ".appVersion = \"$TAG\"" $chart/Chart.yaml
+          done
           
           # Update values.yaml with tagged image
           yq eval -i ".controllerManager.container.image.repository = \"$IMAGE_NAME\"" dist/chart/values.yaml
           yq eval -i ".controllerManager.container.image.tag = \"$TAG\"" dist/chart/values.yaml
           
-          echo "Updated chart to version $VERSION with image tag $TAG"
+          echo "Updated charts to version $VERSION with image tag $TAG"
       
       - name: Package Helm chart
         env:
           TAG: ${{ steps.vars.outputs.TAG }}
         run: |
-          helm package dist/chart
+          helm package dist/chart dist/scale-set-chart
       
       - name: Push Helm chart to GHCR (OCI)
         env:
           TAG: ${{ steps.vars.outputs.TAG }}
         run: |
           helm registry login $REGISTRY -u ${{ github.actor }} --password ${{ secrets.GITHUB_TOKEN }}
-          helm push $CHART_NAME-${TAG#v}.tgz oci://$REGISTRY/$OWNER
+          for chart in $CHART_NAME forgejo-runner-scale-set; do
+            helm push $chart-${TAG#v}.tgz oci://$REGISTRY/$OWNER
+          done
       
       # Tag through the Releases API, not `git push`: a pushed tag whose commits
       # touch .github/workflows is rejected for GITHUB_TOKEN, which can never

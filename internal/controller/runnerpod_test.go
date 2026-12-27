@@ -91,16 +91,50 @@ func TestBuildRunnerPodDinD(t *testing.T) {
 	}
 }
 
+func TestBuildRunnerPodPrivateImage(t *testing.T) {
+	er := testRunner()
+	er.Spec.ImagePullSecretRef = &corev1.LocalObjectReference{Name: "registry"}
+	pod := buildRunnerPod(er, "uuid-1")
+	if !slices.Contains(pod.Spec.ImagePullSecrets, *er.Spec.ImagePullSecretRef) {
+		t.Errorf("imagePullSecrets = %v", pod.Spec.ImagePullSecrets)
+	}
+	runner := findRunnerContainer(pod.Spec.Containers)
+	if !slices.Contains(runner.Env, corev1.EnvVar{Name: "DOCKER_CONFIG", Value: pullSecretDir}) {
+		t.Error("the runner has no login for the images it pulls")
+	}
+
+	er.Spec.ContainerMode = actionsv1alpha1.ContainerModeHost
+	er.Spec.JobImage = "registry.example.com/ci/tools:1"
+	pod = buildRunnerPod(er, "uuid-1")
+	if !slices.Contains(pod.Spec.ImagePullSecrets, *er.Spec.ImagePullSecretRef) {
+		t.Errorf("host mode: imagePullSecrets = %v", pod.Spec.ImagePullSecrets)
+	}
+	if got := findRunnerContainer(pod.Spec.Containers).Image; got != er.Spec.JobImage {
+		t.Errorf("host mode: image = %s", got)
+	}
+	for _, v := range pod.Spec.Volumes {
+		if v.Name == pullSecretVolume {
+			t.Error("host mode: steps can read the registry login")
+		}
+	}
+}
+
 func TestBuildRunnerPodHostMode(t *testing.T) {
 	er := testRunner()
 	er.Spec.ContainerMode = actionsv1alpha1.ContainerModeHost
 	er.Spec.JobHandle = ""
 	pod := buildRunnerPod(er, "uuid-1")
 
-	if len(pod.Spec.InitContainers) != 0 {
-		t.Errorf("host mode has init containers: %v", pod.Spec.InitContainers)
-	}
 	runner := findRunnerContainer(pod.Spec.Containers)
+	if init := pod.Spec.InitContainers; len(init) != 1 || init[0].Image != er.Spec.RunnerImage {
+		t.Errorf("init containers = %v, want one that copies forgejo-runner from its image", init)
+	}
+	if runner.Image != defaultJobImage {
+		t.Errorf("image = %s, want %s", runner.Image, defaultJobImage)
+	}
+	if got := runner.Command[3]; got != "/run/forgejo-runner-bin/forgejo-runner" {
+		t.Errorf("runs %s, want the copied binary", got)
+	}
 	if slices.Contains(runner.Command, "--handle") {
 		t.Error("idle runner got a handle")
 	}

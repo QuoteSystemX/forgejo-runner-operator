@@ -59,6 +59,8 @@ The name of a `RunnerScaleSet` can be at most 46 characters long: runner names a
 | `maxRunners` | `10` | Most runners (idle and busy) at once |
 | `pollInterval` | `3s` | How often Forgejo is asked for waiting jobs |
 | `runnerImage` | `code.forgejo.org/forgejo/runner:13.3.0` | forgejo-runner image (12.8 or newer) |
+| `jobImage` | `ghcr.io/actions/actions-runner:2.339.1` | Image that steps run in, `Host` mode only. See [Container modes](container-modes.md#host). |
+| `imagePullSecretRef.name` | | Secret with the login for private images. See [Private images](container-modes.md#private-images). |
 | `containerMode` | `DinD` | `DinD` or `Host`. See [Container modes](container-modes.md). |
 | `dind.image` | `docker:29-dind` | dind sidecar image |
 | `dind.mtu` | | MTU of dockerd's bridges; set it to your pod network's MTU when it is below 1500 |

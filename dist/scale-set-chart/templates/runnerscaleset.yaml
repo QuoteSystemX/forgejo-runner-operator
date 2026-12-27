@@ -1,0 +1,11 @@
+apiVersion: actions.quotesystemx.github.io/v1alpha1
+kind: RunnerScaleSet
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  {{- omit .Values "global" | toYaml | nindent 2 }}

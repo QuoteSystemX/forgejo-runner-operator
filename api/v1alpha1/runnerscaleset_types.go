@@ -145,6 +145,19 @@ type RunnerTemplate struct {
 	// +optional
 	RunnerImage string `json:"runnerImage,omitempty"`
 
+	// JobImage is what job steps run in (Host mode only; in DinD mode the
+	// label names the image). It needs a shell and the tools the jobs use, not
+	// forgejo-runner: the operator adds that from RunnerImage. Defaults to
+	// GitHub's public ghcr.io/actions/actions-runner.
+	// +optional
+	JobImage string `json:"jobImage,omitempty"`
+
+	// ImagePullSecretRef names a Secret of type kubernetes.io/dockerconfigjson
+	// with access to private images: those of the pod, and in DinD mode the
+	// ones the labels and workflows name.
+	// +optional
+	ImagePullSecretRef *corev1.LocalObjectReference `json:"imagePullSecretRef,omitempty"`
+
 	// ContainerMode picks how job steps execute.
 	// +kubebuilder:default=DinD
 	// +optional
@@ -170,6 +183,7 @@ type RunnerTemplate struct {
 }
 
 // RunnerScaleSetSpec defines the desired state of RunnerScaleSet.
+// +kubebuilder:validation:XValidation:rule="!has(self.jobImage) || self.containerMode == 'Host'",message="jobImage is for containerMode Host; in DinD mode the label names the image"
 type RunnerScaleSetSpec struct {
 	RunnerTemplate `json:",inline"`
 

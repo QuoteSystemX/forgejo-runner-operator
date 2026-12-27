@@ -140,6 +140,10 @@ func cacheDeployment(rss *actionsv1alpha1.RunnerScaleSet) *appsv1.Deployment {
 		},
 		PeriodSeconds: 10,
 	}
+	var pullSecrets []corev1.LocalObjectReference
+	if ref := rss.Spec.ImagePullSecretRef; ref != nil {
+		pullSecrets = append(pullSecrets, *ref)
+	}
 	return &appsv1.Deployment{
 		ObjectMeta: cacheMeta(rss),
 		Spec: appsv1.DeploymentSpec{
@@ -154,6 +158,7 @@ func cacheDeployment(rss *actionsv1alpha1.RunnerScaleSet) *appsv1.Deployment {
 					AutomountServiceAccountToken: ptr.To(false),
 					NodeSelector:                 c.NodeSelector,
 					Tolerations:                  c.Tolerations,
+					ImagePullSecrets:             pullSecrets,
 					SecurityContext: &corev1.PodSecurityContext{
 						RunAsNonRoot:   ptr.To(true),
 						RunAsUser:      ptr.To[int64](runnerUID),
