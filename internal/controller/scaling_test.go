@@ -69,36 +69,63 @@ func TestPlanScaleIgnoresRunningJobsAndDuplicates(t *testing.T) {
 	}
 }
 
+func onlineIdle(name, hash string, phase actionsv1alpha1.EphemeralRunnerPhase) *actionsv1alpha1.EphemeralRunner {
+	er := runnerFor(name, "", hash, phase, time.Minute)
+	meta.SetStatusCondition(&er.Status.Conditions, metav1.Condition{Type: ConditionWaitingForJob, Status: metav1.ConditionTrue})
+	return er
+}
+
 func TestPlanScaleLeavesNewJobsToIdleRunners(t *testing.T) {
-	idle := runnerFor("idle-0", "", "h", actionsv1alpha1.EphemeralRunnerRegistered, time.Minute)
-	starting := runnerFor("idle-1", "", "h", actionsv1alpha1.EphemeralRunnerPending, time.Second)
-	busy := runnerFor("idle-2", "", "h", actionsv1alpha1.EphemeralRunnerRunning, time.Minute)
-	outdated := runnerFor("idle-3", "", "old", actionsv1alpha1.EphemeralRunnerRegistered, time.Minute)
-	taken := waitingJob(1, "taken")
-	taken.Status = forgejo.JobStatusRunning
-	two := []forgejo.Job{waitingJob(3, "b"), waitingJob(2, "a")}
-	fresh := jobTimes{firstSeen: planNow.Add(-idleHeadStart + time.Second)}
+	const registered, running = actionsv1alpha1.EphemeralRunnerRegistered, actionsv1alpha1.EphemeralRunnerRunning
+	idle := onlineIdle("idle-0", "h", registered)
+	starting := runnerFor("idle-1", "", "h", registered, time.Second)
+	busyIdle := onlineIdle("idle-2", "h", running)
+	outdated := onlineIdle("idle-3", "old", registered)
+	busyBound := runnerFor("r-own", "own", "h", running, time.Minute)
+	runs := func(id int64, handle string) forgejo.Job {
+		j := waitingJob(id, handle)
+		j.Status = forgejo.JobStatusRunning
+		return j
+	}
+	fresh := jobTimes{firstSeen: planNow.Add(-4 * time.Second)}
 
 	for name, tc := range map[string]struct {
-		jobs    []forgejo.Job
-		runners []*actionsv1alpha1.EphemeralRunner
-		times   jobTimes
-		want    []string
+		minRunners int
+		running    []forgejo.Job
+		runners    []*actionsv1alpha1.EphemeralRunner
+		timesOfA   jobTimes
+		want       []string // of the waiting jobs a and b
 	}{
-		"the oldest job is left to the idle runner":  {two, []*actionsv1alpha1.EphemeralRunner{idle}, fresh, []string{"b"}},
-		"a starting runner takes no job yet":         {two, []*actionsv1alpha1.EphemeralRunner{starting}, fresh, []string{"a", "b"}},
-		"an outdated runner is about to go":          {two, []*actionsv1alpha1.EphemeralRunner{outdated}, fresh, []string{"a", "b"}},
-		"the idle runner has a job, its phase lags":  {append(two, taken), []*actionsv1alpha1.EphemeralRunner{idle}, fresh, []string{"a", "b"}},
-		"the running job is another idle runner's":   {append(two, taken), []*actionsv1alpha1.EphemeralRunner{idle, busy}, fresh, []string{"b"}},
-		"a finished job's runner is not a spare one": {two, []*actionsv1alpha1.EphemeralRunner{starting, busy}, fresh, []string{"a", "b"}},
+		"the oldest job is left to the idle runner": {1, nil, []*actionsv1alpha1.EphemeralRunner{idle}, fresh, []string{"b"}},
+		"a starting runner takes no job yet":        {1, nil, []*actionsv1alpha1.EphemeralRunner{starting}, fresh, []string{"a", "b"}},
+		"an outdated runner is about to go":         {1, nil, []*actionsv1alpha1.EphemeralRunner{outdated}, fresh, []string{"a", "b"}},
+		"a runner above minRunners is about to go":  {0, nil, []*actionsv1alpha1.EphemeralRunner{idle}, fresh, []string{"a", "b"}},
+		"the idle runner has a job, its phase lags": {
+			1, []forgejo.Job{runs(1, "taken")}, []*actionsv1alpha1.EphemeralRunner{idle}, fresh, []string{"a", "b"},
+		},
+		"the running job is another idle runner's": {
+			1, []forgejo.Job{runs(1, "taken")}, []*actionsv1alpha1.EphemeralRunner{idle, busyIdle}, fresh, []string{"b"},
+		},
+		"the running job is a bound runner's": {
+			1, []forgejo.Job{runs(1, "own")}, []*actionsv1alpha1.EphemeralRunner{idle, busyBound}, fresh, []string{"b"},
+		},
+		"a bound runner's job doesn't hide a taken one": {
+			1, []forgejo.Job{runs(1, "own"), runs(5, "taken")}, []*actionsv1alpha1.EphemeralRunner{idle, busyBound},
+			fresh, []string{"a", "b"},
+		},
 		"the idle runner did not take the job in time": {
-			two, []*actionsv1alpha1.EphemeralRunner{idle}, jobTimes{firstSeen: planNow.Add(-idleHeadStart)}, []string{"a", "b"},
+			1, nil, []*actionsv1alpha1.EphemeralRunner{idle}, jobTimes{firstSeen: planNow.Add(-5 * time.Second)}, []string{"a"},
+		},
+		"the idle runner can't take a held job": {
+			1, nil, []*actionsv1alpha1.EphemeralRunner{idle}, jobTimes{firstSeen: fresh.firstSeen, held: planNow.Add(-time.Hour)},
+			[]string{"a"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := planScale(tc.jobs, tc.runners, map[string]jobTimes{"a": tc.times, "b": tc.times}, 1, 10, "h", planNow)
-			if got := handles(p.BindJobs); !slices.Equal(got, tc.want) {
-				t.Errorf("BindJobs = %v, want %v", got, tc.want)
+			jobs := append([]forgejo.Job{waitingJob(3, "b"), waitingJob(2, "a")}, tc.running...)
+			p := planScale(jobs, tc.runners, map[string]jobTimes{"a": tc.timesOfA, "b": fresh}, tc.minRunners, 10, "h", planNow)
+			if got := handles(p.BindJobs); !slices.Equal(got, tc.want) || p.LeftToIdle != 2-len(tc.want) {
+				t.Errorf("BindJobs = %v, LeftToIdle = %d, want %v", got, p.LeftToIdle, tc.want)
 			}
 		})
 	}
@@ -384,9 +411,9 @@ func TestPlanScaleReplacesOnlyIdleRunnersOnTemplateChange(t *testing.T) {
 
 func TestPlanScaleRetiresIdleRunnersAboveMin(t *testing.T) {
 	runners := []*actionsv1alpha1.EphemeralRunner{
-		runnerFor("idle-0", "", "h", actionsv1alpha1.EphemeralRunnerPending, time.Minute),
-		runnerFor("idle-2", "", "h", actionsv1alpha1.EphemeralRunnerRegistered, time.Minute),
-		runnerFor("idle-1", "", "h", actionsv1alpha1.EphemeralRunnerRegistered, time.Minute),
+		runnerFor("idle-0", "", "h", actionsv1alpha1.EphemeralRunnerRegistered, time.Minute),
+		onlineIdle("idle-2", "h", actionsv1alpha1.EphemeralRunnerRegistered),
+		onlineIdle("idle-1", "h", actionsv1alpha1.EphemeralRunnerRegistered),
 		runnerFor("busy", "", "h", actionsv1alpha1.EphemeralRunnerRunning, time.Minute),
 	}
 	for minRunners, want := range map[int][]string{3: nil, 1: {"idle-2", "idle-0"}, 0: {"idle-1", "idle-2", "idle-0"}} {

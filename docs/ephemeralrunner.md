@@ -37,7 +37,7 @@ stateDiagram-v2
 | `reason`, `message` | Why the phase last changed |
 | `runnerId`, `runnerUuid`, `runnerName` | The registration in Forgejo |
 | `podName` | The runner pod |
-| `conditions` | `Degraded` while Forgejo cannot be reached or refuses the registration, or while the Secret or pod of an earlier runner with the same name still exists (`NameTaken`). `WaitingForJob`: when a runner created for a job came online without getting it |
+| `conditions` | `Degraded` while Forgejo cannot be reached or refuses the registration, or while the Secret or pod of an earlier runner with the same name still exists (`NameTaken`). `WaitingForJob`: when the runner came online without a job |
 
 ## Debugging
 

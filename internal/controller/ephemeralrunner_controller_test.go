@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -236,7 +237,7 @@ var _ = Describe("EphemeralRunner controller", func() {
 		Expect(get(er).Status.Phase).To(Equal(actionsv1alpha1.EphemeralRunnerSucceeded))
 	})
 
-	It("records since when a runner has been online without its job", func() {
+	It("records since when a runner has been online without a job", func() {
 		bound, idle := newRunner("linux-wait1", "handle-w"), newRunner("linux-idle-9", "")
 		for i, er := range []*actionsv1alpha1.EphemeralRunner{bound, idle} {
 			Expect(k8sClient.Create(ctx, er)).To(Succeed())
@@ -245,13 +246,15 @@ var _ = Describe("EphemeralRunner controller", func() {
 			_, err = reconcileRunner(er)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(meta.FindStatusCondition(get(er).Status.Conditions, ConditionWaitingForJob)).To(BeNil(), "still offline")
+			Expect(statusInterval(get(er), time.Now())).To(Equal(jobPickupInterval))
 
 			fake.setRunnerStatus(int64(i+1), "idle")
 			_, err = reconcileRunner(er)
 			Expect(err).NotTo(HaveOccurred())
 		}
-		Expect(meta.IsStatusConditionTrue(get(bound).Status.Conditions, ConditionWaitingForJob)).To(BeTrue())
-		Expect(meta.FindStatusCondition(get(idle).Status.Conditions, ConditionWaitingForJob)).To(BeNil())
+		Expect(online(get(bound))).To(BeTrue())
+		Expect(online(get(idle))).To(BeTrue())
+		Expect(statusInterval(get(idle), time.Now())).To(Equal(runnerStatusInterval))
 	})
 
 	It("marks the runner Failed when the runner exits non-zero", func() {

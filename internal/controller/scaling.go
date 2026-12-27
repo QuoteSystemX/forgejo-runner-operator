@@ -104,12 +104,10 @@ func finished(er *actionsv1alpha1.EphemeralRunner) bool {
 		er.Status.Phase == actionsv1alpha1.EphemeralRunnerFailed
 }
 
-// registered is 1 for a runner that can take a job, 0 for one still starting.
-func registered(er *actionsv1alpha1.EphemeralRunner) int {
-	if er.Status.Phase == actionsv1alpha1.EphemeralRunnerRegistered {
-		return 1
-	}
-	return 0
+// online reports whether Forgejo has seen the runner ask for a job. Its phase is
+// Registered even before it has a pod.
+func online(er *actionsv1alpha1.EphemeralRunner) bool {
+	return meta.IsStatusConditionTrue(er.Status.Conditions, ConditionWaitingForJob)
 }
 
 // newestFailedIdle returns the failed idle runner created last, or nil.
@@ -134,7 +132,9 @@ func spareIdle(
 ) int {
 	ready := 0
 	for _, er := range idle {
-		ready += registered(er)
+		if online(er) {
+			ready++
+		}
 	}
 	taken := -runningIdle
 	for _, j := range jobs {
@@ -239,6 +239,8 @@ func pickJobs(
 type scalePlan struct {
 	// BindJobs are waiting jobs that get a new runner bound to their handle.
 	BindJobs []forgejo.Job
+	// LeftToIdle is how many jobs idle runners get the chance to take first.
+	LeftToIdle int
 	// NewIdle is how many handle-less runners to add for minRunners.
 	NewIdle int
 	// Delete are finished runners to remove now.
@@ -258,6 +260,14 @@ type scalePlan struct {
 
 	// For status.
 	Waiting, Current, Idle, Running int
+}
+
+// nextPoll is poll, or sooner when idle runners were left jobs they may not take.
+func (p scalePlan) nextPoll(poll time.Duration) time.Duration {
+	if p.LeftToIdle > 0 {
+		return min(poll, idleHeadStart)
+	}
+	return poll
 }
 
 // planScale decides how a scale set moves towards its waiting jobs. jobs must
@@ -351,7 +361,10 @@ func planScale(
 			unbound = append(unbound, j)
 		}
 	}
-	unbound = leaveToIdle(unbound, times, spareIdle(idle, runningIdle, jobs, bound), now)
+	waitingUnbound := len(unbound)
+	// Those above minRunners are about to go.
+	unbound = leaveToIdle(unbound, times, min(spareIdle(idle, runningIdle, jobs, bound), minRunners), now)
+	p.LeftToIdle = waitingUnbound - len(unbound)
 
 	free := max(maxRunners-active, 0)
 	var short int
@@ -368,8 +381,11 @@ func planScale(
 	case need < 0:
 		// The same ones every time, and those that are ready stay.
 		slices.SortFunc(idle, func(a, b *actionsv1alpha1.EphemeralRunner) int {
-			if a, b := registered(a), registered(b); a != b {
-				return cmp.Compare(b, a)
+			if online(a) != online(b) {
+				if online(a) {
+					return -1
+				}
+				return 1
 			}
 			return cmp.Compare(a.Name, b.Name)
 		})

@@ -221,7 +221,7 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	}
 	recordScaleSetStatus(&rss)
 	setScaleSetReady(&rss, true)
-	return ctrl.Result{RequeueAfter: poll}, nil
+	return ctrl.Result{RequeueAfter: plan.nextPoll(poll)}, nil
 }
 
 // retire deletes an idle runner unless it has taken a job, or finished one. Its

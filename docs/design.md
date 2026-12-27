@@ -77,7 +77,7 @@ Each `pollInterval`:
    `minRunners`. The total is capped at `maxRunners`. A free slot goes to the
    repository with the fewest runners in the set, and there to its oldest job.
    Jobs known to be [held](#held-jobs) come after all others, except the one
-   being tried again. A new job is left to a ready idle runner for the first
+   being tried again. A new job is left to an online idle runner for the first
    5 seconds.
 3. Create the missing EphemeralRunners. Delete finished ones (Failed ones
    an hour after their creation, so they can be inspected, or a minute after
@@ -222,8 +222,8 @@ not connect.
 ## Open questions
 
 - **Idle runners vs `--handle`.** Handle-less idle runners (`minRunners > 0`)
-  take any job. So a new job is first left to a ready idle runner for a few
-  seconds, and gets a runner of its own only if it still waits then. If an idle
+  take any job. So a new job is first left to an idle runner that is online for a
+  few seconds, and gets a runner of its own only if it still waits then. If an idle
   runner takes it later still, the bound runner loses its job and the scale set
   deletes it (step 4 above), at the cost of a wasted pod. An alternative: warm
   pods that start dind and wait for the operator to hand them a handle (through
