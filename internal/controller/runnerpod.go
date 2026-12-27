@@ -55,6 +55,27 @@ const (
 	pullSecretVolume = "image-pull-secret"      // #nosec G101 -- a volume name
 	pullSecretDir    = "/run/image-pull-secret" // #nosec G101 -- a mount path
 
+	// In Host mode the shared cache secret goes through this volume: an init
+	// container writes the file, and the start script removes it again.
+	cacheHandoverVolume = "cache-secret-handover"
+	cacheHandoverDir    = "/run/forgejo-cache-secret" // #nosec G101 -- a mount path
+	cacheHandoverFile   = cacheHandoverDir + "/secret"
+	cacheHandoverPipe   = cacheHandoverDir + "/pipe"
+
+	// copyRunner leaves the binary executable but not readable. Linux then
+	// makes the process running it non-dumpable: job steps, which run as the
+	// same user, can't read its memory, where it keeps the cache secret.
+	copyRunner = `cp "$(command -v forgejo-runner)" ` + runnerBinaryDir +
+		` && chmod 0111 ` + runnerBinaryDir + `/forgejo-runner`
+	copyCacheSecret = ` && echo "$` + cacheSecretEnv + `" >` + cacheHandoverFile
+	cacheSecretEnv  = "CACHE_SECRET"
+
+	// takeCacheSecret removes the secret's file before the runner starts, and
+	// hands the secret over through a pipe, which can be read only once. An s
+	// from the image's environment would stay exported, hence the unset.
+	takeCacheSecret = `set -e; read -r s <` + cacheHandoverFile + `; rm ` + cacheHandoverFile +
+		`; mkfifo ` + cacheHandoverPipe + `; printf %s "$s" >` + cacheHandoverPipe + ` & unset s; `
+
 	// hostModeStart puts the Node.js that defaultJobImage keeps off the PATH at
 	// its end, for JavaScript actions. An image's own node comes first.
 	hostModeStart = `PATH="$PATH:/home/runner/externals/node24/bin" exec "$0" "$@"`
@@ -87,12 +108,9 @@ func buildRunnerPod(er *actionsv1alpha1.EphemeralRunner, uuid string) *corev1.Po
 	if spec.AutomountServiceAccountToken == nil {
 		spec.AutomountServiceAccountToken = ptr.To(false)
 	}
+	credentials := &corev1.SecretVolumeSource{SecretName: er.Name, DefaultMode: ptr.To[int32](0o440)}
 	spec.Volumes = append(spec.Volumes, corev1.Volume{
-		Name: credentialsVolume,
-		VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
-			SecretName:  er.Name,
-			DefaultMode: ptr.To[int32](0o440),
-		}},
+		Name: credentialsVolume, VolumeSource: corev1.VolumeSource{Secret: credentials},
 	})
 	if spec.SecurityContext == nil {
 		spec.SecurityContext = &corev1.PodSecurityContext{}
@@ -123,14 +141,36 @@ func buildRunnerPod(er *actionsv1alpha1.EphemeralRunner, uuid string) *corev1.Po
 		spec.Volumes = append(spec.Volumes, corev1.Volume{
 			Name: runnerBinaryVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
 		})
-		spec.InitContainers = append(spec.InitContainers, corev1.Container{
+		prepare := corev1.Container{
 			Name:            runnerBinaryContainer,
 			Image:           er.Spec.RunnerImage,
-			Command:         []string{"sh", "-c", `cp "$(command -v forgejo-runner)" ` + runnerBinaryDir},
+			Command:         []string{"sh", "-c", copyRunner},
 			Resources:       runner.Resources,
 			SecurityContext: restrictedContext(runnerUID),
 			VolumeMounts:    []corev1.VolumeMount{{Name: runnerBinaryVolume, MountPath: runnerBinaryDir}},
-		})
+		}
+		if er.Spec.Cache != nil {
+			prepare.Command[2] += copyCacheSecret
+			prepare.Env = []corev1.EnvVar{{Name: cacheSecretEnv, ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: er.Name}, Key: SecretKeyCacheSecret,
+				},
+			}}}
+			prepare.VolumeMounts = append(prepare.VolumeMounts, corev1.VolumeMount{
+				Name: cacheHandoverVolume, MountPath: cacheHandoverDir,
+			})
+			// Everything but the cache secret: job steps can read this volume.
+			credentials.Items = []corev1.KeyToPath{
+				{Key: SecretKeyConfig, Path: SecretKeyConfig},
+				{Key: SecretKeyToken, Path: SecretKeyToken},
+			}
+			spec.Volumes = append(spec.Volumes, corev1.Volume{
+				Name: cacheHandoverVolume, VolumeSource: corev1.VolumeSource{
+					EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory},
+				},
+			})
+		}
+		spec.InitContainers = append(spec.InitContainers, prepare)
 	} else {
 		if ref := er.Spec.ImagePullSecretRef; ref != nil {
 			spec.Volumes = append(spec.Volumes, corev1.Volume{
@@ -164,7 +204,14 @@ func runnerContainer(er *actionsv1alpha1.EphemeralRunner, uuid string, base *cor
 	args := []string{"forgejo-runner"}
 	if hostMode {
 		uid = jobImageUID
-		args = []string{"sh", "-c", hostModeStart, runnerBinaryDir + "/forgejo-runner"}
+		start := hostModeStart
+		if er.Spec.Cache != nil {
+			start = takeCacheSecret + start
+			c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{
+				Name: cacheHandoverVolume, MountPath: cacheHandoverDir,
+			})
+		}
+		args = []string{"sh", "-c", start, runnerBinaryDir + "/forgejo-runner"}
 	}
 	switch {
 	case c.Image != "":
@@ -220,6 +267,14 @@ func runnerContainer(er *actionsv1alpha1.EphemeralRunner, uuid string, base *cor
 		c.SecurityContext = restrictedContext(uid)
 	}
 	return c
+}
+
+// cacheSecretPath is where the runner reads the shared cache secret.
+func cacheSecretPath(er *actionsv1alpha1.EphemeralRunner) string {
+	if er.Spec.ContainerMode == actionsv1alpha1.ContainerModeHost {
+		return cacheHandoverPipe
+	}
+	return credentialsPath + "/" + SecretKeyCacheSecret
 }
 
 // restrictedContext runs a container as uid with no way to gain privileges.

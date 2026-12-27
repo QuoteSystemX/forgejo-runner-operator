@@ -191,8 +191,19 @@ the repository of the job (an HMAC keyed by the shared secret), and the server
 scopes entries by repository. Pull request runs write under their own
 isolation key. The EphemeralRunner controller writes the server's URL into the
 runner's config, and the secret into the runner's credentials Secret, read
-through `secret_url: file:`. In `Host` mode job steps run as the runner's user
-and can read it.
+through `secret_url: file:`.
+
+In `Host` mode job steps run in the runner's container as its user, so neither
+a file nor the runner's memory may show them the secret:
+
+- Only the init container gets it. It leaves a copy in a memory volume; the
+  start script takes it, removes the file, and passes the secret on through a
+  named pipe, which the runner reads once.
+- The init container makes the runner's binary executable but not readable
+  (mode 0111). Linux marks a process started from such a file non-dumpable, and
+  then only `CAP_SYS_PTRACE` opens its `/proc/<pid>/mem`. A user who can read
+  the file anyway, root with its default capabilities, does not get this, nor
+  does a node with `fs.suid_dumpable=1`.
 
 The runner reference (`spec.cache` on the EphemeralRunner) is part of the
 template hash only when set, so turning the cache on replaces idle runners,

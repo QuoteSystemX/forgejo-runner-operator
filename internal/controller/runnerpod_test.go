@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -142,6 +144,46 @@ func TestBuildRunnerPodHostMode(t *testing.T) {
 		if e.Name == "DOCKER_HOST" {
 			t.Error("host mode sets DOCKER_HOST")
 		}
+	}
+}
+
+func TestHostModeHidesTheCacheSecretFromSteps(t *testing.T) {
+	er := testRunner()
+	er.Spec.ContainerMode = actionsv1alpha1.ContainerModeHost
+	er.Spec.Cache = testCacheRef
+	pod := buildRunnerPod(er, "uuid-1")
+
+	readable := map[string]bool{}
+	for _, v := range pod.Spec.Volumes {
+		if s := v.Secret; s != nil {
+			readable[v.Name] = len(s.Items) == 0 || slices.ContainsFunc(s.Items, func(i corev1.KeyToPath) bool {
+				return i.Key == SecretKeyCacheSecret
+			})
+		}
+	}
+	for _, m := range findRunnerContainer(pod.Spec.Containers).VolumeMounts {
+		if readable[m.Name] {
+			t.Errorf("steps can read the cache secret in volume %s", m.Name)
+		}
+	}
+	// A binary its user can't read keeps the runner's memory closed to steps.
+	if cmd := pod.Spec.InitContainers[0].Command[2]; !strings.Contains(cmd, "chmod 0111 /run/forgejo-runner-bin/forgejo-runner") {
+		t.Errorf("the runner's binary stays readable: %s", cmd)
+	}
+}
+
+func TestTakeCacheSecret(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/secret", []byte("s3cret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := strings.ReplaceAll(takeCacheSecret, cacheHandoverDir, dir) +
+		`[ ! -e "$0/secret" ] || echo "file left"; env | grep s3cret || true; cat "$0/pipe"`
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", script, dir)
+	cmd.Env = append(os.Environ(), "s=from the image") // stays exported when read sets it
+	out, err := cmd.CombinedOutput()
+	if err != nil || string(out) != "s3cret" {
+		t.Errorf("runner reads %q (%v), want the secret, in no file or variable", out, err)
 	}
 }
 

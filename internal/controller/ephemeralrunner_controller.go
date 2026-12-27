@@ -307,7 +307,7 @@ func (r *EphemeralRunnerReconciler) runnerFiles(
 	if len(cacheSecret) == 0 {
 		return "", nil, fmt.Errorf("cache Secret %q has no key %q", ref.Name, ref.Key)
 	}
-	config, err := runnerConfigWithCache(er.Spec.Config, er.Spec.Cache)
+	config, err := runnerConfigWithCache(er.Spec.Config, er.Spec.Cache, cacheSecretPath(er))
 	if err != nil {
 		return "", nil, err
 	}

@@ -47,13 +47,13 @@ func parseConfig(t *testing.T, s string) map[string]any {
 
 func TestRunnerConfigWithCache(t *testing.T) {
 	t.Run("no user config", func(t *testing.T) {
-		out, err := runnerConfigWithCache("", testCacheRef)
+		out, err := runnerConfigWithCache("", testCacheRef, "/run/x")
 		if err != nil {
 			t.Fatal(err)
 		}
 		cache := parseConfig(t, out)["cache"].(map[string]any)
 		if cache["enabled"] != true || cache["external_server"] != testCacheRef.URL ||
-			cache["secret_url"] != "file:/run/forgejo-runner/cache-secret" {
+			cache["secret_url"] != "file:/run/x" {
 			t.Errorf("cache section = %v", cache)
 		}
 		if _, ok := parseConfig(t, out)["log"]; !ok {
@@ -64,7 +64,7 @@ func TestRunnerConfigWithCache(t *testing.T) {
 	t.Run("keeps the user's settings, but not their secret", func(t *testing.T) {
 		in := "runner:\n  timeout: 3h\ncontainer:\n  privileged: true\n" +
 			"cache:\n  proxy_port: 4001\n  secret: mine\n  external_server: http://elsewhere/\nlog:\n  level: debug\n"
-		out, err := runnerConfigWithCache(in, testCacheRef)
+		out, err := runnerConfigWithCache(in, testCacheRef, "/run/x")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -85,7 +85,7 @@ func TestRunnerConfigWithCache(t *testing.T) {
 	})
 
 	t.Run("rejects a config that isn't YAML", func(t *testing.T) {
-		_, err := runnerConfigWithCache("runner: [unclosed", testCacheRef)
+		_, err := runnerConfigWithCache("runner: [unclosed", testCacheRef, "/run/x")
 		if !errors.Is(err, errInvalidConfig) {
 			t.Fatalf("err = %v, want errInvalidConfig", err)
 		}
