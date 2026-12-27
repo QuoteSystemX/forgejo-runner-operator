@@ -49,8 +49,8 @@ import (
 // `cache-server`. Every runner still runs its cache proxy, which job containers
 // talk to; the proxy signs each request with the repository it comes from,
 // using the secret it shares with the server, and the server scopes entries by
-// that repository. Job containers don't get the secret, but in Host mode the
-// steps can read it.
+// that repository. Job steps must not get the secret: docs/runnerscaleset.md
+// says when that holds.
 const (
 	// LabelCacheServer marks the cache server pod of a scale set.
 	LabelCacheServer = "actions.quotesystemx.github.io/cache-server"
@@ -263,8 +263,9 @@ func specHash(v any) string {
 
 // runnerConfigWithCache returns the runner config with its cache section
 // pointed at the shared server. The rest of the user's config is kept, but
-// the operator owns external_server and the secret.
-func runnerConfigWithCache(config string, ref *actionsv1alpha1.RunnerCacheRef) (string, error) {
+// the operator owns external_server and the secret, which the runner reads from
+// secretPath.
+func runnerConfigWithCache(config string, ref *actionsv1alpha1.RunnerCacheRef, secretPath string) (string, error) {
 	cfg := map[string]any{}
 	if strings.TrimSpace(config) != "" {
 		if err := yaml.Unmarshal([]byte(config), &cfg); err != nil {
@@ -281,7 +282,7 @@ func runnerConfigWithCache(config string, ref *actionsv1alpha1.RunnerCacheRef) (
 	cache["enabled"] = true
 	cache["external_server"] = ref.URL
 	delete(cache, "secret")
-	cache["secret_url"] = "file:" + credentialsPath + "/" + SecretKeyCacheSecret
+	cache["secret_url"] = "file:" + secretPath
 	cfg["cache"] = cache
 	if _, ok := cfg["log"]; !ok {
 		cfg["log"] = map[string]any{"level": "info"}

@@ -61,7 +61,7 @@ Steps run directly in the runner container, with no Docker. The pod needs no pri
 
 By default that is `ghcr.io/actions/actions-runner`, the public image ARC uses too. It needs no login and has git, curl, jq and the Node.js that JavaScript actions run on. Set `jobImage` to use another one. An init container adds forgejo-runner from `runnerImage`, so an image made for ARC works as it is, and a new forgejo-runner doesn't mean building your image again.
 
-The image needs `sh`, and `node` on its `PATH` for JavaScript actions. Steps run as user 1001, the `runner` user of the default image. For an image with another user, set the container's `securityContext` in the [pod template](runnerscaleset.md#pod-template).
+The image needs `sh`, and `node` on its `PATH` for JavaScript actions; with a cache also `rm` and `mkfifo`. Steps run as user 1001, the `runner` user of the default image. For an image with another user, set the container's `securityContext` in the [pod template](runnerscaleset.md#pod-template).
 
 ### Upgrading from 0.4
 
@@ -107,7 +107,7 @@ jobs:
 
 It builds for amd64; for arm64 nodes add `platforms` and QEMU. Then set `jobImage` to the new tag. The `ENV` line puts the image's Node.js on the `PATH`, which only `Host` mode does by itself, so in `DinD` mode the same image works in a label: `native:docker://ghcr.io/my-org/runner:<tag>`.
 
-Because every job gets a fresh pod, host mode does not share state between jobs either, unless the set has a [cache](runnerscaleset.md#cache): its secret is readable by the steps.
+Because every job gets a fresh pod, host mode does not share state between jobs either, except through a [cache](runnerscaleset.md#cache).
 
 ## Private images
 
