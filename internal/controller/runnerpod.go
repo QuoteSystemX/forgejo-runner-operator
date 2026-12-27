@@ -19,9 +19,9 @@ const (
 	DinDContainerName = "dind"
 
 	// Labels on everything the operator creates.
-	LabelScaleSet        = "actions.duchaine.dev/scale-set"
-	LabelEphemeralRunner = "actions.duchaine.dev/ephemeral-runner"
-	LabelTemplateHash    = "actions.duchaine.dev/template-hash"
+	LabelScaleSet        = "actions.quotesystemx.github.io/scale-set"
+	LabelEphemeralRunner = "actions.quotesystemx.github.io/ephemeral-runner"
+	LabelTemplateHash    = "actions.quotesystemx.github.io/template-hash"
 
 	// Keys of the per-runner credentials Secret (key names, not credentials).
 	SecretKeyToken    = "token"

@@ -1,4 +1,4 @@
-apiVersion: actions.duchaine.dev/v1alpha1
+apiVersion: actions.quotesystemx.github.io/v1alpha1
 kind: EphemeralRunner
 metadata:
   labels:

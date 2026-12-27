@@ -1,7 +1,7 @@
 # Minimal scale set: runners for one repository, jobs in Docker containers.
 # Create the token Secret first:
 #   kubectl create secret generic forgejo-token --from-literal=token=<token>
-apiVersion: actions.duchaine.dev/v1alpha1
+apiVersion: actions.quotesystemx.github.io/v1alpha1
 kind: RunnerScaleSet
 metadata:
   name: linux

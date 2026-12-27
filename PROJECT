@@ -3,7 +3,7 @@
 # and allow the plugins properly work.
 # More info: https://book.kubebuilder.io/reference/project-config.html
 cliVersion: 4.9.0
-domain: duchaine.dev
+domain: quotesystemx.github.io
 layout:
 - go.kubebuilder.io/v4
 plugins:
@@ -15,7 +15,7 @@ resources:
     crdVersion: v1
     namespaced: true
   controller: true
-  domain: duchaine.dev
+  domain: quotesystemx.github.io
   group: actions
   kind: RunnerScaleSet
   path: github.com/duchaineo1/forgejo-runner-operator/api/v1alpha1
@@ -24,7 +24,7 @@ resources:
     crdVersion: v1
     namespaced: true
   controller: true
-  domain: duchaine.dev
+  domain: quotesystemx.github.io
   group: actions
   kind: EphemeralRunner
   path: github.com/duchaineo1/forgejo-runner-operator/api/v1alpha1

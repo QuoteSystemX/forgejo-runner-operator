@@ -26,7 +26,7 @@ jobs:
         run: |
           set -e
           FAILED=0
-          for base in config/crd/bases/actions.duchaine.dev_*.yaml; do
+          for base in config/crd/bases/actions.quotesystemx.github.io_*.yaml; do
             name=$(basename "$base")
             chart="dist/chart/templates/crd/$name"
             if [ ! -f "$chart" ]; then

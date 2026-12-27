@@ -1,7 +1,7 @@
 # Runners for every repository of an organization, with the labels most
 # GitHub-style workflows expect. The token must belong to an organization
 # owner and have the write:organization permission.
-apiVersion: actions.duchaine.dev/v1alpha1
+apiVersion: actions.quotesystemx.github.io/v1alpha1
 kind: RunnerScaleSet
 metadata:
   name: org-linux

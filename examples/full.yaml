@@ -1,6 +1,6 @@
 # Every option, with a private CA, an overlay network MTU, a runner config
 # and scheduling constraints.
-apiVersion: actions.duchaine.dev/v1alpha1
+apiVersion: actions.quotesystemx.github.io/v1alpha1
 kind: RunnerScaleSet
 metadata:
   name: linux-full

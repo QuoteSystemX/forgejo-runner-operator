@@ -4,30 +4,36 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.23.0
-  name: ephemeralrunners.actions.duchaine.dev
+  name: runnerscalesets.actions.quotesystemx.github.io
 spec:
-  group: actions.duchaine.dev
+  group: actions.quotesystemx.github.io
   names:
-    kind: EphemeralRunner
-    listKind: EphemeralRunnerList
-    plural: ephemeralrunners
+    kind: RunnerScaleSet
+    listKind: RunnerScaleSetList
+    plural: runnerscalesets
     shortNames:
-    - er
-    singular: ephemeralrunner
+    - rss
+    singular: runnerscaleset
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.scaleSetName
-      name: Scale set
-      type: string
-    - jsonPath: .spec.jobId
-      name: Job
+    - jsonPath: .spec.minRunners
+      name: Min
       type: integer
-    - jsonPath: .status.runnerName
-      name: Runner
-      type: string
-    - jsonPath: .status.phase
-      name: Phase
+    - jsonPath: .spec.maxRunners
+      name: Max
+      type: integer
+    - jsonPath: .status.waitingJobs
+      name: Waiting
+      type: integer
+    - jsonPath: .status.currentRunners
+      name: Runners
+      type: integer
+    - jsonPath: .status.runningRunners
+      name: Running
+      type: integer
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
       type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
@@ -36,8 +42,8 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          EphemeralRunner is one Forgejo runner registration and the pod that runs
-          at most one job with it.
+          RunnerScaleSet keeps a pool of ephemeral Forgejo runners sized to the
+          waiting jobs that match its labels.
         properties:
           apiVersion:
             description: |-
@@ -57,36 +63,132 @@ spec:
           metadata:
             type: object
           spec:
-            description: spec defines the desired state of EphemeralRunner
+            description: spec defines the desired state of RunnerScaleSet
             properties:
               cache:
                 description: |-
-                  Cache points the runner at a shared actions/cache server. The scale
-                  set fills it in when its cache is on. Without it, each runner has its
-                  own cache, which goes away with the pod.
+                  Cache runs a cache server for actions/cache, shared by the set's
+                  runners and kept across jobs. Set it (even to {}) to turn it on.
                 properties:
-                  secretRef:
-                    description: |-
-                      SecretRef is the Secret key holding the secret shared with the
-                      cache server, which the runner signs its requests with.
-                    properties:
-                      key:
-                        default: token
-                        description: Key in the Secret.
-                        type: string
-                      name:
-                        description: Name of the Secret.
-                        type: string
-                    required:
-                    - name
+                  nodeSelector:
+                    additionalProperties:
+                      type: string
+                    description: NodeSelector of the cache server pod.
                     type: object
-                  url:
-                    description: URL of the cache server, such as http://ci-cache.ci.svc:4000.
-                    pattern: ^https?://
+                  resources:
+                    description: Resources of the cache server container.
+                    properties:
+                      claims:
+                        description: |-
+                          Claims lists the names of resources, defined in spec.resourceClaims,
+                          that are used by this container.
+
+                          This field depends on the
+                          DynamicResourceAllocation feature gate.
+
+                          This field is immutable. It can only be set for containers.
+                        items:
+                          description: ResourceClaim references one entry in PodSpec.ResourceClaims.
+                          properties:
+                            name:
+                              description: |-
+                                Name must match the name of one entry in pod.spec.resourceClaims of
+                                the Pod where this field is used. It makes that resource available
+                                inside a container.
+                              type: string
+                            request:
+                              description: |-
+                                Request is the name chosen for a request in the referenced claim.
+                                If empty, everything from the claim is made available, otherwise
+                                only the result of this request.
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      limits:
+                        additionalProperties:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        description: |-
+                          Limits describes the maximum amount of compute resources allowed.
+                          More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                        type: object
+                      requests:
+                        additionalProperties:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        description: |-
+                          Requests describes the minimum amount of compute resources required.
+                          If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                          otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                          More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                        type: object
+                    type: object
+                  size:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    default: 10Gi
+                    description: |-
+                      Size of the cache volume. The server removes entries by age only
+                      (unused for 7 days, or created 30 days ago): when the volume is full,
+                      saving to the cache fails (a warning in the job) until entries expire.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  storageClassName:
+                    description: StorageClassName of the cache volume. Empty uses
+                      the cluster default.
                     type: string
-                required:
-                - secretRef
-                - url
+                  tolerations:
+                    description: Tolerations of the cache server pod.
+                    items:
+                      description: |-
+                        The pod this Toleration is attached to tolerates any taint that matches
+                        the triple <key,value,effect> using the matching operator <operator>.
+                      properties:
+                        effect:
+                          description: |-
+                            Effect indicates the taint effect to match. Empty means match all taint effects.
+                            When specified, allowed values are NoSchedule, PreferNoSchedule and NoExecute.
+                          type: string
+                        key:
+                          description: |-
+                            Key is the taint key that the toleration applies to. Empty means match all taint keys.
+                            If the key is empty, operator must be Exists; this combination means to match all values and all keys.
+                          type: string
+                        operator:
+                          description: |-
+                            Operator represents a key's relationship to the value.
+                            Valid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.
+                            Exists is equivalent to wildcard for value, so that a pod can
+                            tolerate all taints of a particular category.
+                            Lt and Gt perform numeric comparisons (requires feature gate TaintTolerationComparisonOperators).
+                          type: string
+                        tolerationSeconds:
+                          description: |-
+                            TolerationSeconds represents the period of time the toleration (which must be
+                            of effect NoExecute, otherwise this field is ignored) tolerates the taint. By default,
+                            it is not set, which means tolerate the taint forever (do not evict). Zero and
+                            negative values will be treated as 0 (evict immediately) by the system.
+                          format: int64
+                          type: integer
+                        value:
+                          description: |-
+                            Value is the taint value the toleration matches to.
+                            If the operator is Exists, the value should be empty, otherwise just a regular string.
+                          type: string
+                      type: object
+                    type: array
                 type: object
               config:
                 description: |-
@@ -271,16 +373,6 @@ spec:
                 - tokenSecretRef
                 - url
                 type: object
-              jobHandle:
-                description: |-
-                  JobHandle pins the runner to one attempt of one job (one-job --handle):
-                  Forgejo hands it that job or nothing. Empty for idle (minRunners)
-                  runners, which take any job matching their labels.
-                type: string
-              jobId:
-                description: JobID is the Forgejo job the handle belongs to, for display.
-                format: int64
-                type: integer
               labels:
                 description: |-
                   Labels the runners advertise, in forgejo-runner form
@@ -290,13 +382,29 @@ spec:
                   type: string
                 minItems: 1
                 type: array
+              maxRunners:
+                default: 10
+                description: MaxRunners caps the runners (idle and busy) this set
+                  runs at once.
+                format: int32
+                minimum: 1
+                type: integer
+              minRunners:
+                default: 0
+                description: MinRunners is how many idle runners to keep waiting for
+                  work.
+                format: int32
+                minimum: 0
+                type: integer
+              pollInterval:
+                default: 3s
+                description: PollInterval is how often Forgejo is asked for waiting
+                  jobs.
+                type: string
               runnerImage:
                 default: code.forgejo.org/forgejo/runner:13.3.0
                 description: RunnerImage is the forgejo-runner image (>= 12.8, for
                   one-job).
-                type: string
-              scaleSetName:
-                description: ScaleSetName is the RunnerScaleSet that owns this runner.
                 type: string
               template:
                 description: |-
@@ -304,21 +412,16 @@ spec:
                   in it is merged with the one the operator builds, so its resources,
                   env and volume mounts apply to the runner itself.
                 x-kubernetes-preserve-unknown-fields: true
-              templateHash:
-                description: |-
-                  TemplateHash is the hash of the scale set's runner settings this
-                  runner was built from. Idle runners with a stale hash get replaced.
-                type: string
             required:
             - forgejo
             - labels
-            - scaleSetName
-            - templateHash
             type: object
           status:
-            description: status defines the observed state of EphemeralRunner
+            description: status defines the observed state of RunnerScaleSet
             properties:
               conditions:
+                description: 'Conditions: Ready (Forgejo reachable and the token works)
+                  and Degraded.'
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -377,47 +480,41 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
-              failures:
-                description: Failures records pod start failures, to back off and
-                  give up.
+              currentRunners:
+                description: CurrentRunners counts the set's EphemeralRunners.
                 format: int32
                 type: integer
-              message:
-                description: Message is a human-readable detail for the last phase
-                  change.
+              idleRunners:
+                description: IdleRunners counts runners started but not yet given
+                  a job.
+                format: int32
+                type: integer
+              lastPollTime:
+                description: LastPollTime is when Forgejo was last asked for waiting
+                  jobs.
+                format: date-time
                 type: string
-              phase:
-                description: Phase of the runner.
-                enum:
-                - Pending
-                - Registered
-                - Running
-                - Succeeded
-                - Failed
-                type: string
-              podName:
-                description: PodName is the runner pod.
-                type: string
-              reason:
-                description: Reason is a CamelCase word for the last phase change.
-                type: string
-              runnerId:
-                description: RunnerID is the runner's id in Forgejo, used to delete
-                  it.
+              observedGeneration:
+                description: ObservedGeneration is the generation the status reflects.
                 format: int64
                 type: integer
-              runnerName:
-                description: RunnerName is the runner's name in Forgejo.
-                type: string
-              runnerUuid:
-                description: |-
-                  RunnerUUID is the runner's uuid in Forgejo. Its token lives in a Secret
-                  named after the EphemeralRunner.
-                type: string
+              runningRunners:
+                description: RunningRunners counts runners executing a job.
+                format: int32
+                type: integer
+              waitingJobs:
+                description: WaitingJobs is how many waiting jobs this set can serve,
+                  as of the last poll.
+                format: int32
+                type: integer
             type: object
         required:
         - spec
         type: object
+        x-kubernetes-validations:
+        - message: 'name must be at most 46 characters: runner names add a suffix
+            and must fit in a 63-character label value'
+          rule: self.metadata.name.size() <= 46
     served: true
     storage: true
     subresources:

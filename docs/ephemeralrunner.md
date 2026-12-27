@@ -54,7 +54,7 @@ A runner that stays `Registered` while its job waits is normal when the job is h
 To try the runner lifecycle without a scale set, for example while debugging, create an EphemeralRunner directly. Nothing deletes it when it finishes. With no `jobHandle`, it takes any job its labels can serve:
 
 ```yaml
-apiVersion: actions.duchaine.dev/v1alpha1
+apiVersion: actions.quotesystemx.github.io/v1alpha1
 kind: EphemeralRunner
 metadata:
   name: try-me

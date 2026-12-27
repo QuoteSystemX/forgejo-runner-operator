@@ -36,7 +36,7 @@ The token is read only by the operator. It never goes into runner pods.
 ## Create a runner scale set
 
 ```yaml
-apiVersion: actions.duchaine.dev/v1alpha1
+apiVersion: actions.quotesystemx.github.io/v1alpha1
 kind: RunnerScaleSet
 metadata:
   name: linux

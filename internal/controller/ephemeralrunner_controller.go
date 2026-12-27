@@ -42,7 +42,7 @@ import (
 const (
 	// RunnerFinalizer makes sure the Forgejo registration is deleted with the
 	// EphemeralRunner. Forgejo only removes ephemeral runners that ran a job.
-	RunnerFinalizer = "actions.duchaine.dev/runner-registration"
+	RunnerFinalizer = "actions.quotesystemx.github.io/runner-registration"
 
 	// ManagedByPrefix starts the description of every runner the operator
 	// registers, so orphans can be found and swept.
@@ -74,9 +74,9 @@ type EphemeralRunnerReconciler struct {
 	NewForgejoClient ForgejoClientFactory
 }
 
-// +kubebuilder:rbac:groups=actions.duchaine.dev,resources=ephemeralrunners,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=actions.duchaine.dev,resources=ephemeralrunners/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=actions.duchaine.dev,resources=ephemeralrunners/finalizers,verbs=update
+// +kubebuilder:rbac:groups=actions.quotesystemx.github.io,resources=ephemeralrunners,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=actions.quotesystemx.github.io,resources=ephemeralrunners/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=actions.quotesystemx.github.io,resources=ephemeralrunners/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch
