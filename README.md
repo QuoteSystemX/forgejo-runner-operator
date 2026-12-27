@@ -15,7 +15,7 @@ helm install forgejo-runner-operator oci://ghcr.io/quotesystemx/forgejo-runner-o
   --namespace forgejo-runner-operator --create-namespace
 ```
 
-This fork has no stable release yet. A trial version has to be named: add `--version X.Y.Z-rc.N`, taken from the [tags](https://github.com/QuoteSystemX/forgejo-runner-operator/tags).
+This fork has no stable release yet. A trial version has to be named: add `--version X.Y.Z-rc.N`, taken from the [tags](https://github.com/QuoteSystemX/forgejo-runner-operator/tags) (only tags with `-rc` have a published package).
 
 Requires Forgejo >= 15.0 and Kubernetes >= 1.29. Then follow [Getting started](docs/getting-started.md).
 

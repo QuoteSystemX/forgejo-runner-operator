@@ -7,7 +7,7 @@ helm install forgejo-runner-operator oci://ghcr.io/quotesystemx/forgejo-runner-o
   --namespace forgejo-runner-operator --create-namespace
 ```
 
-This fork has no stable release yet. A trial version has to be named: add `--version X.Y.Z-rc.N`, taken from the [tags](https://github.com/QuoteSystemX/forgejo-runner-operator/tags).
+This fork has no stable release yet. A trial version has to be named: add `--version X.Y.Z-rc.N`, taken from the [tags](https://github.com/QuoteSystemX/forgejo-runner-operator/tags) (only tags with `-rc` have a published package).
 
 This installs the CRDs and the controller. Chart values are documented in [`dist/chart/values.yaml`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dist/chart/values.yaml).
 
