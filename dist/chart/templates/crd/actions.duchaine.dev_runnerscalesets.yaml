@@ -224,6 +224,14 @@ spec:
                     format: int32
                     minimum: 576
                     type: integer
+                  registryMirrors:
+                    description: |-
+                      RegistryMirrors are URLs of pull-through caches that dockerd tries
+                      before Docker Hub. It doesn't use them for other registries.
+                    items:
+                      pattern: ^https?://[^?#@\s]+$
+                      type: string
+                    type: array
                   resources:
                     description: Resources of the dind sidecar.
                     properties:

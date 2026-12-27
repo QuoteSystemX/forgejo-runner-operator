@@ -62,6 +62,7 @@ The name of a `RunnerScaleSet` can be at most 46 characters long: runner names a
 | `containerMode` | `DinD` | `DinD` or `Host`. See [Container modes](container-modes.md). |
 | `dind.image` | `docker:29-dind` | dind sidecar image |
 | `dind.mtu` | | MTU of dockerd's bridges; set it to your pod network's MTU when it is below 1500 |
+| `dind.registryMirrors` | | URLs of pull-through caches for Docker Hub images. See [Image cache](container-modes.md#image-cache). |
 | `dind.resources` | | Resources of the dind sidecar |
 | `config` | | A forgejo-runner [config file](#runner-config) |
 | `cache` | off | A shared cache server for `actions/cache`. See [Cache](#cache). |

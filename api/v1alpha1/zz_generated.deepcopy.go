@@ -70,6 +70,11 @@ func (in *DinDConfig) DeepCopyInto(out *DinDConfig) {
 		*out = new(int32)
 		**out = **in
 	}
+	if in.RegistryMirrors != nil {
+		in, out := &in.RegistryMirrors, &out.RegistryMirrors
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	in.Resources.DeepCopyInto(&out.Resources)
 }
 

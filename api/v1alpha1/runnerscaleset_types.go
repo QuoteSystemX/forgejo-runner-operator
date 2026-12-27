@@ -116,6 +116,12 @@ type DinDConfig struct {
 	// +optional
 	MTU *int32 `json:"mtu,omitempty"`
 
+	// RegistryMirrors are URLs of pull-through caches that dockerd tries
+	// before Docker Hub. It doesn't use them for other registries.
+	// +kubebuilder:validation:items:Pattern=`^https?://[^?#@\s]+$`
+	// +optional
+	RegistryMirrors []string `json:"registryMirrors,omitempty"`
+
 	// Resources of the dind sidecar.
 	// +optional
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`

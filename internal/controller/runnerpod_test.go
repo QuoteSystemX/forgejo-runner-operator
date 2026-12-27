@@ -35,7 +35,9 @@ func testRunner() *actionsv1alpha1.EphemeralRunner {
 
 func TestBuildRunnerPodDinD(t *testing.T) {
 	er := testRunner()
-	er.Spec.DinD = &actionsv1alpha1.DinDConfig{MTU: ptr.To[int32](1450)}
+	er.Spec.DinD = &actionsv1alpha1.DinDConfig{
+		MTU: ptr.To[int32](1450), RegistryMirrors: []string{"http://mirror:5000"},
+	}
 	pod := buildRunnerPod(er, "uuid-1")
 
 	if pod.Spec.RestartPolicy != corev1.RestartPolicyNever {
@@ -82,7 +84,7 @@ func TestBuildRunnerPodDinD(t *testing.T) {
 			t.Errorf("dind listens on TCP: %s", a)
 		}
 	}
-	for _, a := range []string{"--mtu=1450", "--default-network-opt=bridge=com.docker.network.driver.mtu=1450", "--group=1000"} {
+	for _, a := range []string{"--mtu=1450", "--default-network-opt=bridge=com.docker.network.driver.mtu=1450", "--registry-mirror=http://mirror:5000", "--group=1000"} {
 		if !slices.Contains(dind.Args, a) {
 			t.Errorf("dind args %v lack %s", dind.Args, a)
 		}
