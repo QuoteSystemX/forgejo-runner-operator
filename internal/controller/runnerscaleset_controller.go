@@ -45,9 +45,9 @@ const (
 	// ConditionReady is True when Forgejo answers the scale set's queries.
 	ConditionReady = "Ready"
 
-	// boundRunnerGrace is how long a new bound runner may go without its job
-	// before it is checked for having lost it: the time for Forgejo to hand
-	// the job over and for the runner to report it.
+	// boundRunnerGrace is how long a bound runner may go without its job, once
+	// the job no longer waits, before it is checked for having lost it: the
+	// time for Forgejo to hand the job over and for the runner to report it.
 	boundRunnerGrace = 30 * time.Second
 
 	// orphanSweepInterval is how often runners registered by this scale set
@@ -139,22 +139,36 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		}
 	}
 	now := r.now()
-	firstSeen := r.jobs.update(req.NamespacedName, servableJobs, now)
+	times := r.jobs.update(req.NamespacedName, servableJobs, now)
 
 	runners, err := r.listRunners(ctx, &rss)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 	hash := templateHash(&rss.Spec.RunnerTemplate, runnerCacheRef(&rss))
-	plan := planScale(servableJobs, runners, int(rss.Spec.MinRunners), int(rss.Spec.MaxRunners), hash, now)
+	plan := planScale(servableJobs, runners, times, int(rss.Spec.MinRunners), int(rss.Spec.MaxRunners), hash, now)
 
+	// First: the shorter the time since Forgejo listed the job as waiting, the
+	// less likely it is to hand the job over just before its runner goes.
+	for _, er := range plan.Release {
+		log.Info("deleting runner whose job Forgejo holds back: other jobs need its slot",
+			"ephemeralRunner", er.Name, "jobId", er.Spec.JobID)
+		if err := fc.DeleteRunner(ctx, scope, er.Status.RunnerID); err != nil {
+			log.Error(err, "deleting the runner of a held job", "ephemeralRunner", er.Name)
+			continue
+		}
+		r.jobs.markHeld(req.NamespacedName, er.Spec.JobHandle, now)
+		if err := r.Delete(ctx, er); client.IgnoreNotFound(err) != nil {
+			return ctrl.Result{}, err
+		}
+	}
 	for _, er := range plan.Delete {
 		if err := r.Delete(ctx, er); client.IgnoreNotFound(err) != nil {
 			return ctrl.Result{}, err
 		}
 	}
 	for _, er := range plan.CheckBound {
-		lost, err := r.lostItsJob(ctx, fc, scope, er, now)
+		lost, err := r.lostItsJob(ctx, fc, scope, er, times[er.Spec.JobHandle].gone, now)
 		if err != nil {
 			log.Error(err, "checking whether a runner lost its job", "ephemeralRunner", er.Name)
 			continue
@@ -169,7 +183,7 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	}
 	for _, j := range plan.BindJobs {
 		if err := r.createRunner(ctx, &rss, boundRunnerName(rss.Name, j.Handle), hash, j.Handle, j.ID,
-			firstSeen[j.Handle]); err != nil {
+			times[j.Handle].firstSeen); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
@@ -205,12 +219,13 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 }
 
 // lostItsJob reports whether a bound runner, whose job is no longer waiting,
-// will never run it: it is not busy in Forgejo, and has had time to start.
+// will never run it: it is not busy in Forgejo, and has had time to start since
+// it was created and since the job was last waiting (zero if unknown).
 func (r *RunnerScaleSetReconciler) lostItsJob(
 	ctx context.Context, fc *forgejo.Client, scope forgejo.Scope,
-	er *actionsv1alpha1.EphemeralRunner, now time.Time,
+	er *actionsv1alpha1.EphemeralRunner, gone, now time.Time,
 ) (bool, error) {
-	if now.Sub(er.CreationTimestamp.Time) < boundRunnerGrace {
+	if now.Sub(er.CreationTimestamp.Time) < boundRunnerGrace || now.Sub(gone) < boundRunnerGrace {
 		return false, nil
 	}
 	if er.Status.RunnerID == 0 {

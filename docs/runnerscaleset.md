@@ -29,7 +29,9 @@ spec:
 
 Every `pollInterval`, the operator asks Forgejo for the scope's active jobs and:
 
-- **Starts one runner per waiting job** it can serve, bound to that job: Forgejo gives the runner that job and no other. The oldest jobs come first, and the set never runs more than `maxRunners` runners at once. Jobs beyond that wait for a runner to finish.
+- **Starts one runner per waiting job** it can serve, bound to that job: Forgejo gives the runner that job and no other. The set never runs more than `maxRunners` runners at once. Jobs beyond that wait for a runner to finish.
+- **Shares the slots between repositories.** A free slot goes to the repository with the fewest runners in the set (not counting idle ones that took a job), so one repository with many jobs doesn't keep the others waiting. Within a repository, the oldest job comes first.
+- **Lets held jobs step aside.** Forgejo reports a job held back by a [concurrency group](https://forgejo.org/docs/latest/user/actions/reference/#concurrency) as waiting too. Its runner uses a slot only while no other job needs it. When more jobs wait than the set has slots, a held job may start later than Forgejo releases it: usually within about a minute, but with many held jobs it can take a minute (or a slow pod start) for each held job without a runner (see [the design](design.md#held-jobs)).
 - **Keeps `minRunners` idle runners** that take any job they can serve. They save the pod start-up time, at the cost of pods waiting around.
 - **Deletes finished runners.** Succeeded runners go at once. Failed ones stay until an hour after their creation so you can look at them, or only a minute if their job is still waiting for a runner (see [EphemeralRunner](ephemeralrunner.md#debugging)).
 - **Stops cancelled jobs:** when a running job is cancelled, its pod is deleted within about 15 seconds, plus the pod's termination grace period.

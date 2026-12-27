@@ -48,6 +48,11 @@ const (
 	// registers, so orphans can be found and swept.
 	ManagedByPrefix = "managed-by=forgejo-runner-operator/"
 
+	// ConditionWaitingForJob is True once Forgejo reports a runner created for
+	// a job online but without that job. Its transition time tells how long
+	// Forgejo has been holding the job back.
+	ConditionWaitingForJob = "WaitingForJob"
+
 	// How often a live runner's Forgejo status is refreshed.
 	runnerStatusInterval = 15 * time.Second
 
@@ -169,6 +174,16 @@ func (r *EphemeralRunnerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		if err := r.setPhase(ctx, &er, actionsv1alpha1.EphemeralRunnerRunning, "JobAssigned",
 			"Forgejo assigned a job to the runner"); err != nil {
 			return ctrl.Result{}, err
+		}
+	case runner.Status == "idle" && er.Spec.JobHandle != "" && er.Status.Phase != actionsv1alpha1.EphemeralRunnerRunning:
+		base := client.MergeFrom(er.DeepCopy())
+		if meta.SetStatusCondition(&er.Status.Conditions, metav1.Condition{
+			Type: ConditionWaitingForJob, Status: metav1.ConditionTrue, Reason: "Online",
+			Message: "the runner is online and asks for its job", ObservedGeneration: er.Generation,
+		}) {
+			if err := r.Status().Patch(ctx, &er, base); err != nil {
+				return ctrl.Result{}, client.IgnoreNotFound(err)
+			}
 		}
 	}
 	return ctrl.Result{RequeueAfter: statusInterval(&er, time.Now())}, nil

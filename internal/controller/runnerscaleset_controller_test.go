@@ -216,6 +216,52 @@ var _ = Describe("RunnerScaleSet controller", func() {
 		Expect(runners()[0].Name).To(Equal(busy))
 	})
 
+	It("gives the slot of a job Forgejo holds back to another job", func() {
+		rss := newScaleSet(0, 1)
+		Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+		fake.setJobs(job(1, "h-held"))
+		reconcileSet(rss)
+		held := boundRunnerName("linux", "h-held")
+		id := fake.addRunner(held, "")
+		er := &actionsv1alpha1.EphemeralRunner{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: held}, er)).To(Succeed())
+		er.Status.Phase = actionsv1alpha1.EphemeralRunnerRegistered
+		er.Status.RunnerID = id
+		meta.SetStatusCondition(&er.Status.Conditions, metav1.Condition{
+			Type: ConditionWaitingForJob, Status: metav1.ConditionTrue, Reason: "Online",
+		})
+		Expect(k8sClient.Status().Update(ctx, er)).To(Succeed())
+
+		now = now.Add(time.Minute)
+		reconcileSet(rss)
+		Expect(runnerHandles()).To(ConsistOf("h-held"))
+
+		fake.setJobs(job(1, "h-held"), job(2, "h-other"))
+		reconcileSet(rss)
+		Expect(fake.wasDeleted(id)).To(BeTrue())
+		reconcileSet(rss)
+		Expect(runnerHandles()).To(ConsistOf("h-other"))
+	})
+
+	It("keeps the old runner of a held job that has just been given to it", func() {
+		rss := newScaleSet(0, 1)
+		Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+		held := job(1, "h-held")
+		fake.setJobs(held)
+		reconcileSet(rss)
+		name := boundRunnerName("linux", "h-held")
+		setPhase(name, actionsv1alpha1.EphemeralRunnerRegistered, fake.addRunner(name, ""))
+		now = now.Add(time.Hour)
+		reconcileSet(rss)
+
+		// The runner hasn't reported on the job yet: Forgejo still says idle.
+		held.Status = "running"
+		fake.setJobs(held)
+		now = now.Add(time.Minute)
+		reconcileSet(rss)
+		Expect(runnerHandles()).To(ConsistOf("h-held"))
+	})
+
 	It("deletes orphaned registrations it made, and nothing else", func() {
 		rss := newScaleSet(0, 10)
 		Expect(k8sClient.Create(ctx, rss)).To(Succeed())
@@ -272,7 +318,7 @@ var _ = Describe("RunnerScaleSet controller", func() {
 		Expect(scaleSetWaitingJobs.DeleteLabelValues(namespace, "linux")).To(BeFalse())
 		Expect(scaleSetRunners.DeleteLabelValues(namespace, "linux", "idle")).To(BeFalse())
 		Expect(scaleSetReady.DeleteLabelValues(namespace, "linux")).To(BeFalse())
-		Expect(reconciler.jobs.firstSeen).NotTo(HaveKey(client.ObjectKeyFromObject(rss)))
+		Expect(reconciler.jobs.jobs).NotTo(HaveKey(client.ObjectKeyFromObject(rss)))
 	})
 
 	It("records when a job was first seen on the runner created for it", func() {

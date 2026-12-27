@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"maps"
 	"strconv"
 	"sync"
 	"time"
@@ -181,39 +182,104 @@ func recordJobStarted(er *actionsv1alpha1.EphemeralRunner, now time.Time) {
 	jobQueue.WithLabelValues(ns, name).Observe(now.Sub(firstSeen).Seconds())
 }
 
-// jobTracker remembers when each scale set first saw each waiting job. It
-// lives in memory: after a restart, queue time counts from the first poll.
-type jobTracker struct {
-	mu        sync.Mutex
-	firstSeen map[types.NamespacedName]map[string]time.Time
+// jobTimes is what a scale set remembers about a job.
+type jobTimes struct {
+	firstSeen time.Time
+	// gone is the first poll that no longer listed the job as waiting. Zero
+	// while it waits.
+	gone time.Time
+	// held is when the job's runner was last given up because Forgejo held
+	// the job back. Zero if that never happened, or if a run that finished
+	// since may have been what the job was held for.
+	held time.Time
 }
 
-// update records the handles waiting now, forgets the ones that no longer
-// are, and returns when each waiting handle was first seen.
-func (t *jobTracker) update(key types.NamespacedName, waiting []forgejo.Job, now time.Time) map[string]time.Time {
+// runKey identifies a workflow run.
+type runKey struct{ repo, run int64 }
+
+// jobTracker remembers the jobTimes of each scale set's jobs, by handle. It
+// lives in memory: after a restart, queue time counts from the first poll, and
+// held jobs are found again by trying them.
+type jobTracker struct {
+	mu   sync.Mutex
+	jobs map[types.NamespacedName]map[string]jobTimes
+	// runs have active jobs, as of the last poll.
+	runs map[types.NamespacedName]map[runKey]bool
+}
+
+// update records the handles waiting now, forgets the ones that stopped
+// waiting longer than boundRunnerGrace ago, and returns what is left.
+func (t *jobTracker) update(key types.NamespacedName, jobs []forgejo.Job, now time.Time) map[string]jobTimes {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.firstSeen == nil {
-		t.firstSeen = map[types.NamespacedName]map[string]time.Time{}
+	if t.jobs == nil {
+		t.jobs = map[types.NamespacedName]map[string]jobTimes{}
+		t.runs = map[types.NamespacedName]map[runKey]bool{}
 	}
-	prev := t.firstSeen[key]
-	cur := make(map[string]time.Time, len(waiting))
-	for _, j := range waiting {
+	cur := make(map[string]jobTimes, len(jobs))
+	for handle, times := range t.jobs[key] {
+		if times.gone.IsZero() {
+			times.gone = now
+		}
+		if now.Sub(times.gone) < boundRunnerGrace {
+			cur[handle] = times
+		}
+	}
+	for _, j := range jobs {
 		if j.Status != forgejo.JobStatusWaiting || j.Handle == "" {
 			continue
 		}
-		if seen, ok := prev[j.Handle]; ok {
-			cur[j.Handle] = seen
-		} else {
-			cur[j.Handle] = now
+		times, ok := t.jobs[key][j.Handle]
+		if !ok {
+			times.firstSeen = now
+		}
+		times.gone = time.Time{}
+		cur[j.Handle] = times
+	}
+	runs := map[runKey]bool{}
+	for _, j := range jobs {
+		runs[runKey{j.RepoID, j.RunID}] = true
+	}
+	for run := range t.runs[key] {
+		if !runs[run] {
+			releaseNext(jobs, cur, run)
 		}
 	}
-	t.firstSeen[key] = cur
-	return cur
+	t.jobs[key], t.runs[key] = cur, runs
+	return maps.Clone(cur)
+}
+
+// releaseNext forgets that a job was held once run, an earlier run of its
+// repository, has finished. Of a repository's held jobs that is the oldest one,
+// the next in a concurrency group.
+func releaseNext(jobs []forgejo.Job, times map[string]jobTimes, run runKey) {
+	var next *forgejo.Job
+	for i, j := range jobs {
+		if j.RepoID == run.repo && j.RunID > run.run && !times[j.Handle].held.IsZero() && (next == nil || j.ID < next.ID) {
+			next = &jobs[i]
+		}
+	}
+	if next != nil {
+		jt := times[next.Handle]
+		jt.held = time.Time{}
+		times[next.Handle] = jt
+	}
+}
+
+// markHeld records that the job's runner was given up because Forgejo holds
+// the job back.
+func (t *jobTracker) markHeld(key types.NamespacedName, handle string, now time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if times, ok := t.jobs[key][handle]; ok {
+		times.held = now
+		t.jobs[key][handle] = times
+	}
 }
 
 func (t *jobTracker) forget(key types.NamespacedName) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	delete(t.firstSeen, key)
+	delete(t.jobs, key)
+	delete(t.runs, key)
 }
