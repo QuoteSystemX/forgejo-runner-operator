@@ -56,18 +56,21 @@ const (
 	pullSecretDir    = "/run/image-pull-secret" // #nosec G101 -- a mount path
 
 	// In Host mode the shared cache secret goes through this volume: an init
-	// container writes the file, and the start script removes it again.
+	// container writes the file, and the start script removes it again. The two
+	// run as different users, and only a file's owner may remove it from the
+	// volume's root, which is sticky: hence the shared directory below it.
 	cacheHandoverVolume = "cache-secret-handover"
 	cacheHandoverDir    = "/run/forgejo-cache-secret" // #nosec G101 -- a mount path
-	cacheHandoverFile   = cacheHandoverDir + "/secret"
-	cacheHandoverPipe   = cacheHandoverDir + "/pipe"
+	cacheHandoverShared = cacheHandoverDir + "/shared"
+	cacheHandoverFile   = cacheHandoverShared + "/secret"
+	cacheHandoverPipe   = cacheHandoverShared + "/pipe"
 
 	// copyRunner leaves the binary executable but not readable. Linux then
 	// makes the process running it non-dumpable: job steps, which run as the
 	// same user, can't read its memory, where it keeps the cache secret.
 	copyRunner = `cp "$(command -v forgejo-runner)" ` + runnerBinaryDir +
 		` && chmod 0111 ` + runnerBinaryDir + `/forgejo-runner`
-	copyCacheSecret = ` && echo "$` + cacheSecretEnv + `" >` + cacheHandoverFile
+	copyCacheSecret = ` && mkdir -m 0777 ` + cacheHandoverShared + ` && echo "$` + cacheSecretEnv + `" >` + cacheHandoverFile
 	cacheSecretEnv  = "CACHE_SECRET"
 
 	// takeCacheSecret removes the secret's file before the runner starts, and

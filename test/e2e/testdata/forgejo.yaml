@@ -1,0 +1,67 @@
+# A Forgejo with SQLite, for one test run.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: e2e-runners
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: forgejo
+  namespace: e2e-runners
+data:
+  app.ini: |
+    [server]
+    HTTP_PORT = 3000
+    ROOT_URL = http://forgejo.e2e-runners:3000/
+    [database]
+    DB_TYPE = sqlite3
+    PATH = /data/forgejo.db
+    [security]
+    INSTALL_LOCK = true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: forgejo
+  namespace: e2e-runners
+spec:
+  selector:
+    app: forgejo
+  ports:
+    - port: 3000
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: forgejo
+  namespace: e2e-runners
+  labels:
+    app: forgejo
+spec:
+  securityContext:
+    runAsUser: 1000
+    fsGroup: 1000
+  containers:
+    - name: forgejo
+      image: codeberg.org/forgejo/forgejo:17.0.5
+      # Forgejo writes generated secrets into its config.
+      command: ["sh", "-c", "cp /config/app.ini /data/ && exec /app/gitea/gitea web -c /data/app.ini -w /data"]
+      env:
+        - name: HOME
+          value: /data
+      readinessProbe:
+        httpGet:
+          path: /api/healthz
+          port: 3000
+      volumeMounts:
+        - name: config
+          mountPath: /config
+        - name: data
+          mountPath: /data
+  volumes:
+    - name: config
+      configMap:
+        name: forgejo
+    - name: data
+      emptyDir: {}

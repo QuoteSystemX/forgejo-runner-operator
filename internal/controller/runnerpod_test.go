@@ -172,18 +172,33 @@ func TestHostModeHidesTheCacheSecretFromSteps(t *testing.T) {
 	}
 }
 
-func TestTakeCacheSecret(t *testing.T) {
+func TestCacheSecretHandover(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(dir+"/secret", []byte("s3cret\n"), 0o600); err != nil {
+	run := func(script string, env ...string) string {
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", strings.ReplaceAll(script, cacheHandoverDir, dir), dir)
+		cmd.Env = append(os.Environ(), env...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v: %s", script, err, out)
+		}
+		return string(out)
+	}
+	run("true"+copyCacheSecret, cacheSecretEnv+"=s3cret")
+
+	// The runner is another user than the init container. It can remove the
+	// file only from a directory that all may write to and that isn't sticky.
+	info, err := os.Stat(dir + "/shared")
+	if err != nil {
 		t.Fatal(err)
 	}
-	script := strings.ReplaceAll(takeCacheSecret, cacheHandoverDir, dir) +
-		`[ ! -e "$0/secret" ] || echo "file left"; env | grep s3cret || true; cat "$0/pipe"`
-	cmd := exec.CommandContext(t.Context(), "sh", "-c", script, dir)
-	cmd.Env = append(os.Environ(), "s=from the image") // stays exported when read sets it
-	out, err := cmd.CombinedOutput()
-	if err != nil || string(out) != "s3cret" {
-		t.Errorf("runner reads %q (%v), want the secret, in no file or variable", out, err)
+	if mode := info.Mode(); mode.Perm() != 0o777 || mode&os.ModeSticky != 0 {
+		t.Errorf("the secret's directory has mode %s: another user can't remove the file", mode)
+	}
+
+	out := run(takeCacheSecret+`[ ! -e "$0/shared/secret" ] || echo "file left"; env | grep s3cret || true; cat "$0/shared/pipe"`,
+		"s=from the image") // stays exported when read sets it
+	if out != "s3cret" {
+		t.Errorf("runner reads %q, want the secret, in no file or variable", out)
 	}
 }
 

@@ -1,0 +1,14 @@
+on: push
+jobs:
+  native:
+    runs-on: native
+    steps:
+      # Nothing is saved, so a cache server that accepts the runner says 204.
+      - run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' "${ACTIONS_CACHE_URL}_apis/artifactcache/cache?keys=k&version=v")
+          echo "the cache answers $code"
+          test "$code" = 204
+  docker:
+    runs-on: docker
+    steps:
+      - run: cat /etc/alpine-release

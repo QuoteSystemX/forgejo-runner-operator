@@ -67,6 +67,7 @@ jobs:
         with:
           scan-type: fs
           scanners: vuln,secret,misconfig
+          skip-dirs: test/e2e/testdata # runs only in the kind cluster of the e2e test
           ignore-unfixed: true
           format: sarif
           output: trivy-results.sarif
