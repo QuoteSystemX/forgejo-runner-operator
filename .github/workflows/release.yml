@@ -2,6 +2,9 @@ name: Build and Release
 on:
   # By hand only: the maintainer decides when an image and a chart are published.
   workflow_dispatch:
+  # A trial version: the image and the chart under this tag, no release, no latest.
+  push:
+    tags: ['v*-rc.*']
 concurrency:
   group: release
   cancel-in-progress: false
@@ -28,7 +31,8 @@ jobs:
   build-and-release:
     needs: [test, e2e, chart]
     # Reviewed code only: a run started on another branch tests and stops.
-    if: github.ref == 'refs/heads/main'
+    # A trial tag must point at a commit of main, see "Determine next version".
+    if: github.ref == 'refs/heads/main' || github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -47,12 +51,25 @@ jobs:
       - name: Determine next version
         id: vars
         run: |
-          RELEASED=$(git tag --points-at HEAD)
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+              echo "$GITHUB_REF_NAME is not vX.Y.Z-rc.N"
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor HEAD origin/main; then
+              echo "$GITHUB_REF_NAME is not on main"
+              exit 1
+            fi
+            echo "TAG=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A commit tried under a trial tag can still be released.
+          RELEASED=$(git tag --points-at HEAD | grep -v -- '-rc\.' || true)
           if [ -n "$RELEASED" ]; then
             echo "This commit is already released as $RELEASED"
             exit 1
           fi
-          LATEST=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
+          LATEST=$(git describe --tags --abbrev=0 --exclude '*-rc.*' 2>/dev/null || echo "v0.0.0")
           VERSION="${LATEST#v}"
           IFS='.' read -r major minor patch <<< "$VERSION"
 
@@ -94,7 +111,7 @@ jobs:
           cache-to: type=gha,mode=max
           tags: |
             ${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.TAG }}
-            ${{ env.IMAGE_NAME }}:latest
+            ${{ github.event_name != 'push' && format('{0}:latest', env.IMAGE_NAME) || '' }}
       
       - name: Update Helm chart versions
         env:
@@ -129,6 +146,7 @@ jobs:
       # touch .github/workflows is rejected for GITHUB_TOKEN, which can never
       # hold the `workflows` permission.
       - name: Create GitHub release and tag
+        if: github.event_name != 'push'
         env:
           TAG: ${{ steps.vars.outputs.TAG }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

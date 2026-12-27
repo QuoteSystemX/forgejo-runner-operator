@@ -49,3 +49,4 @@ If the operator is also installed from the chart in that cluster, scale its depl
 - The description follows the [template](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/.github/PULL_REQUEST_TEMPLATE.md). A PR opened through the API does not get it by itself: copy its headings.
 - Every pull request needs the maintainer's review.
 - Releases are cut by hand: run the *Build and Release* workflow. It publishes from `main` only.
+- For a trial, push a tag `vX.Y.Z-rc.N` on a commit of `main`: the workflow publishes the image and the chart under that version, without a release and without moving `latest`.
