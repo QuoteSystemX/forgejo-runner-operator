@@ -32,12 +32,12 @@ Every `pollInterval`, the operator asks Forgejo for the scope's active jobs and:
 - **Starts one runner per waiting job** it can serve, bound to that job: Forgejo gives the runner that job and no other. The set never runs more than `maxRunners` runners at once. Jobs beyond that wait for a runner to finish.
 - **Shares the slots between repositories.** A free slot goes to the repository with the fewest runners in the set (not counting idle ones that took a job), so one repository with many jobs doesn't keep the others waiting. Within a repository, the oldest job comes first.
 - **Lets held jobs step aside.** Forgejo reports a job held back by a [concurrency group](https://forgejo.org/docs/latest/user/actions/reference/#concurrency) as waiting too. Its runner uses a slot only while no other job needs it. When more jobs wait than the set has slots, a held job may start later than Forgejo releases it: usually within about a minute, but with many held jobs it can take a minute (or a slow pod start) for each held job without a runner (see [the design](design.md#held-jobs)).
-- **Keeps `minRunners` idle runners** that take any job they can serve. They save the pod start-up time, at the cost of pods waiting around.
-- **Deletes finished runners.** Succeeded runners go at once. Failed ones stay until an hour after their creation so you can look at them, or only a minute if their job is still waiting for a runner (see [EphemeralRunner](ephemeralrunner.md#debugging)).
+- **Keeps `minRunners` idle runners** that take any job they can serve. They save the pod start-up time, at the cost of pods waiting around. With at least one, Forgejo also stops marking the workflows with "No matching online runner with label", which it does whenever no runner is registered.
+- **Deletes finished runners.** Succeeded runners go at once. Failed ones stay until an hour after their creation so you can look at them, or only a minute if their job is still waiting for a runner. Of failed idle runners only the newest stays, and a replacement starts at most once a minute (see [EphemeralRunner](ephemeralrunner.md#debugging)).
 - **Stops cancelled jobs:** when a running job is cancelled, its pod is deleted within about 15 seconds, plus the pod's termination grace period.
 - **Cleans up runners that lost their job:** for example when the job was cancelled, or an idle runner took it first.
 
-Changing the spec applies to new runners. Idle runners are replaced. Runners already bound to a job keep the settings they started with.
+Changing the spec applies to new runners. Idle runners are replaced, and those above a lowered `minRunners` are removed. Runners that have a job, or are bound to one, keep the settings they started with. Before you move a set to another Forgejo or token, keep the old ones working until its runners are gone: they are deregistered with the settings they started with. If the old Forgejo is lost for good, their EphemeralRunners stay in `Terminating` until you remove the finalizer.
 
 Deleting a `RunnerScaleSet` deletes its runners and their Forgejo registrations.
 
@@ -96,6 +96,8 @@ spec:
         - "**"
 ```
 
+Keep `runner.report_interval` under 10 seconds (the default is 1): Forgejo takes a runner that reports less often for an idle one, and the operator may then remove it together with its job.
+
 Leave out the `server` section: the operator gives each runner its connection settings on the command line. Run `forgejo-runner generate-config` for every option.
 
 ## Cache
@@ -115,7 +117,12 @@ spec:
 - a Service, and a NetworkPolicy that admits only the scale set's runner pods
 - a Secret holding the secret shared by the server and the runners
 
-Each runner signs its cache requests with the shared secret and the repository the job belongs to. The server keeps entries apart per repository, and runs from pull requests cannot overwrite the entries their base branch uses. Job containers never see the secret.
+Each runner signs its cache requests with the shared secret and the repository the job belongs to. The server keeps entries apart per repository, and runs from pull requests cannot overwrite the entries their base branch uses.
+
+That separation holds as long as a job can't read the secret, which depends on the [container mode](container-modes.md):
+
+- `DinD`: steps run in their own container, and the secret stays in the runner's. That doesn't hold for a `name:host` label, whose steps run next to the runner, nor for jobs that get the Docker socket or `container.privileged`: these can break out to the node.
+- `Host`: steps run in the runner container as the runner's user, so they can read the secret and with it any entry of the cache, or write one in another repository's name. The pull request rule does not hold either. Turn the cache on for a `Host` set only if the repositories it serves, and whoever can open pull requests there, trust each other. Otherwise give them scale sets with separate scopes: a job can ask for the label of any set whose scope covers its repository.
 
 Things to know:
 

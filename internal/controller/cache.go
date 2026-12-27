@@ -49,7 +49,8 @@ import (
 // `cache-server`. Every runner still runs its cache proxy, which job containers
 // talk to; the proxy signs each request with the repository it comes from,
 // using the secret it shares with the server, and the server scopes entries by
-// that repository. The secret never reaches job containers.
+// that repository. Job containers don't get the secret, but in Host mode the
+// steps can read it.
 const (
 	// LabelCacheServer marks the cache server pod of a scale set.
 	LabelCacheServer = "actions.quotesystemx.github.io/cache-server"

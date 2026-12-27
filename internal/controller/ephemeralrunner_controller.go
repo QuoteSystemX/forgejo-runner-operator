@@ -170,7 +170,7 @@ func (r *EphemeralRunnerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			"RunnerGone", "Forgejo removed the runner: its job finished or was cancelled")
 	case err != nil:
 		log.Error(err, "reading runner status from Forgejo")
-	case runner.Status == "active" && er.Status.Phase != actionsv1alpha1.EphemeralRunnerRunning:
+	case runner.Status == forgejo.RunnerStatusActive && er.Status.Phase != actionsv1alpha1.EphemeralRunnerRunning:
 		if err := r.setPhase(ctx, &er, actionsv1alpha1.EphemeralRunnerRunning, "JobAssigned",
 			"Forgejo assigned a job to the runner"); err != nil {
 			return ctrl.Result{}, err

@@ -80,8 +80,13 @@ Each `pollInterval`:
    being tried again.
 3. Create the missing EphemeralRunners. Delete finished ones (Failed ones
    an hour after their creation, so they can be inspected, or a minute after
-   it while their job still waits, so that it gets a new runner) and idle runners with a stale
-   `templateHash`.
+   it while their job still waits, so that it gets a new runner). Of the
+   failed idle runners only the newest is kept, and the next one starts no
+   sooner than a minute after it did.
+   Delete idle runners with a stale `templateHash`, and those above
+   `minRunners`. Their status can lag behind too (next step), so the
+   controller asks Forgejo first, leaves an `active` one alone, and removes
+   the registration before the pod.
 4. A bound runner whose job is no longer waiting, and which hasn't reported
    running it, may have lost it (cancelled, or taken by another runner).
    Forgejo hands a job over before the runner's status catches up: in
@@ -178,7 +183,8 @@ the repository of the job (an HMAC keyed by the shared secret), and the server
 scopes entries by repository. Pull request runs write under their own
 isolation key. The EphemeralRunner controller writes the server's URL into the
 runner's config, and the secret into the runner's credentials Secret, read
-through `secret_url: file:`. Job containers never see it.
+through `secret_url: file:`. In `Host` mode job steps run as the runner's user
+and can read it.
 
 The runner reference (`spec.cache` on the EphemeralRunner) is part of the
 template hash only when set, so turning the cache on replaces idle runners,
