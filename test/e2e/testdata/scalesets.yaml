@@ -1,0 +1,36 @@
+apiVersion: actions.quotesystemx.github.io/v1alpha1
+kind: RunnerScaleSet
+metadata:
+  name: host
+  namespace: e2e-runners
+spec:
+  forgejo:
+    url: http://forgejo.e2e-runners:3000
+    scope:
+      kind: Organization
+      owner: acme
+    tokenSecretRef:
+      name: forgejo-token
+  containerMode: Host
+  labels: ["native:host"]
+  minRunners: 1
+  maxRunners: 2
+  cache:
+    size: 1Gi
+---
+apiVersion: actions.quotesystemx.github.io/v1alpha1
+kind: RunnerScaleSet
+metadata:
+  name: docker
+  namespace: e2e-runners
+spec:
+  forgejo:
+    url: http://forgejo.e2e-runners:3000
+    scope:
+      kind: Organization
+      owner: acme
+    tokenSecretRef:
+      name: forgejo-token
+  labels: ["docker:docker://alpine:3"]
+  minRunners: 1
+  maxRunners: 2
