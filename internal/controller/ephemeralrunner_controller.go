@@ -80,7 +80,7 @@ type EphemeralRunnerReconciler struct {
 // +kubebuilder:rbac:groups=actions.quotesystemx.github.io,resources=ephemeralrunners/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;delete
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // Reconcile drives an EphemeralRunner through register → pod → job → done.

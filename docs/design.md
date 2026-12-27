@@ -159,6 +159,13 @@ Forgejo fails it once it counts as a zombie task (10 minutes by default).
    runners (Failed ones after an hour). A finalizer `DELETE`s the Forgejo registration in case the runner
    never ran a job (Forgejo only removes ephemeral runners that did).
 
+### Memory
+
+The manager's cache holds only objects with the scale-set label, so memory
+follows the number of runners, not the size of the cluster. The user's Secrets
+and ConfigMaps (token, CA bundle) have no such label and are read from the API
+server each time.
+
 ### Orphan sweep
 
 Every runner the operator registers carries a description marker
