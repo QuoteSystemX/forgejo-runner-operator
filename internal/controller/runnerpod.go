@@ -52,7 +52,7 @@ const (
 	runnerBinaryDir       = "/run/forgejo-runner-bin"
 	runnerBinaryContainer = "runner-binary"
 
-	pullSecretVolume = "image-pull-secret"
+	pullSecretVolume = "image-pull-secret"      // #nosec G101 -- a volume name
 	pullSecretDir    = "/run/image-pull-secret" // #nosec G101 -- a mount path
 
 	// hostModeStart puts the Node.js that defaultJobImage keeps off the PATH at
