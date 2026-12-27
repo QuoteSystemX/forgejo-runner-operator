@@ -185,6 +185,9 @@ func dindContainer(cfg *actionsv1alpha1.DinDConfig) corev1.Container {
 			fmt.Sprintf("--default-network-opt=bridge=com.docker.network.driver.mtu=%d", *cfg.MTU),
 		)
 	}
+	for _, m := range cfg.RegistryMirrors {
+		args = append(args, "--registry-mirror="+m)
+	}
 	return corev1.Container{
 		Name:          DinDContainerName,
 		Image:         image,

@@ -227,7 +227,7 @@ not connect.
 - **Many scale sets on one instance.** Each set polls separately. If that
   gets chatty, share one poll per (url, scope, token) and fan out.
 - **Image caches.** `actions/cache` is covered (see Cache above), but per-pod
-  DinD still pulls every job image from scratch. Options: a pull-through
-  registry cache for job images (dind `--registry-mirror` covers Docker Hub
-  only), and a registry-backed BuildKit cache for builds. A shared PVC for
+  DinD still pulls every job image from scratch, at best from a mirror
+  (`dind.registryMirrors`, Docker Hub only). Open: a pull-through cache for
+  other registries, and a registry-backed BuildKit cache for builds. A shared PVC for
   `/var/lib/docker` isn't safe for concurrent writers.
