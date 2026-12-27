@@ -669,29 +669,23 @@
       }
     },
     {
-      "type": "bargauge",
-      "title": "Capacity used",
-      "description": "Runners in use against maxRunners, per scale set.",
+      "type": "table",
+      "title": "Runners per scale set",
+      "description": "Runners now, and the limits from the scale set. Running: runners that took a job. Idle: runners that wait for one or are still starting. Min: idle runners kept ready (minRunners). Max: the most runners at once, running and idle together (maxRunners).",
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit",
-          "min": 0,
-          "max": 1,
+          "unit": "none",
           "decimals": 0,
+          "custom": {
+            "align": "center",
+            "width": 54
+          },
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "text",
                 "value": null
-              },
-              {
-                "color": "orange",
-                "value": 0.75
-              },
-              {
-                "color": "red",
-                "value": 1
               }
             ]
           },
@@ -699,25 +693,102 @@
             "mode": "thresholds"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Scale set"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "custom.width",
+                "value": null
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 60
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Running"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 78
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Idle"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "blue",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
-        "orientation": "horizontal",
-        "displayMode": "gradient",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "showUnfilled": true,
-        "valueMode": "color",
-        "namePlacement": "auto",
-        "sizing": "auto",
-        "minVizHeight": 16,
-        "minVizWidth": 8,
-        "maxVizHeight": 300
+        "showHeader": true,
+        "cellHeight": "md",
+        "sortBy": [
+          {
+            "displayName": "Scale set",
+            "desc": false
+          }
+        ]
       },
       "targets": [
         {
@@ -725,11 +796,76 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (scaleset) (forgejo_runner_operator_scaleset_runners{namespace=~\"$namespace\", scaleset=~\"$scaleset\"}) / sum by (scaleset) (forgejo_runner_operator_scaleset_max_runners{namespace=~\"$namespace\", scaleset=~\"$scaleset\"})",
-          "legendFormat": "{{scaleset}}",
+          "expr": "sum by (scaleset) (forgejo_runner_operator_scaleset_runners{namespace=~\"$namespace\", scaleset=~\"$scaleset\", state=\"running\"})",
+          "legendFormat": "",
           "refId": "A",
           "range": false,
-          "instant": true
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (scaleset) (forgejo_runner_operator_scaleset_runners{namespace=~\"$namespace\", scaleset=~\"$scaleset\", state=\"idle\"})",
+          "legendFormat": "",
+          "refId": "B",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (scaleset) (forgejo_runner_operator_scaleset_min_runners{namespace=~\"$namespace\", scaleset=~\"$scaleset\"})",
+          "legendFormat": "",
+          "refId": "C",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (scaleset) (forgejo_runner_operator_scaleset_max_runners{namespace=~\"$namespace\", scaleset=~\"$scaleset\"})",
+          "legendFormat": "",
+          "refId": "D",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "scaleset": 0,
+              "Value #A": 1,
+              "Value #B": 2,
+              "Value #C": 3,
+              "Value #D": 4
+            },
+            "renameByName": {
+              "scaleset": "Scale set",
+              "Value #A": "Running",
+              "Value #B": "Idle",
+              "Value #C": "Min",
+              "Value #D": "Max"
+            }
+          }
         }
       ],
       "gridPos": {
