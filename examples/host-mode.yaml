@@ -1,5 +1,5 @@
 # Host mode: steps run in the runner container, with no Docker and no
-# privileged containers. The runner image must carry the tools jobs use.
+# privileged containers. The image must carry the tools jobs use.
 apiVersion: actions.quotesystemx.github.io/v1alpha1
 kind: RunnerScaleSet
 metadata:
@@ -14,6 +14,9 @@ spec:
     tokenSecretRef:
       name: forgejo-token
   containerMode: Host
-  runnerImage: registry.example.com/ci/runner-with-tools:1.0
+  # The default is GitHub's public runner image.
+  jobImage: registry.example.com/ci/tools:1.0
+  imagePullSecretRef:
+    name: registry-login
   labels:
     - "native:host"

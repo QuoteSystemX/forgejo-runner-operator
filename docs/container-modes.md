@@ -8,7 +8,7 @@ forgejo-runner runs each job step in a container through a Docker API, or direct
 | Steps run in | a container per job, in a dind sidecar | the runner container itself |
 | `services:` and `container:` in workflows | yes | no |
 | Privileged pod | yes (the dind sidecar) | no |
-| Tools available to steps | anything in the label's image | only what the runner image has |
+| Tools available to steps | anything in the label's image | only what `jobImage` has |
 
 ## DinD
 
@@ -53,14 +53,78 @@ dockerd uses mirrors for Docker Hub only. For other registries, such as ghcr.io,
 ```yaml
 spec:
   containerMode: Host
-  runnerImage: registry.example.com/ci/runner-with-tools:1.0
   labels:
     - "native:host"
 ```
 
-Steps run directly in the runner container, with no Docker. The pod needs no privileges, but steps can only use the tools in the runner image. Build your own image `FROM code.forgejo.org/forgejo/runner` with what your jobs need (git, node for JavaScript actions, compilers, and so on).
+Steps run directly in the runner container, with no Docker. The pod needs no privileges, but steps can only use the tools in the image.
+
+By default that is `ghcr.io/actions/actions-runner`, the public image ARC uses too. It needs no login and has git, curl, jq and the Node.js that JavaScript actions run on. Set `jobImage` to use another one. An init container adds forgejo-runner from `runnerImage`, so an image made for ARC works as it is, and a new forgejo-runner doesn't mean building your image again.
+
+The image needs `sh`, and `node` on its `PATH` for JavaScript actions. Steps run as user 1001, the `runner` user of the default image. For an image with another user, set the container's `securityContext` in the [pod template](runnerscaleset.md#pod-template).
+
+### Upgrading from 0.4
+
+Up to 0.4 the tools came from `runnerImage`. Move that image to `jobImage` and drop `runnerImage`. If it was built from the forgejo-runner image, its user is 1000, so also set `runAsUser: 1000` in the `securityContext` of the `runner` container. The same goes for a set that names such an image in its pod template.
+
+### Your own image
+
+Start from the public image and add what your jobs use:
+
+```dockerfile
+FROM ghcr.io/actions/actions-runner:2.339.1
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends make gcc libc6-dev && rm -rf /var/lib/apt/lists/*
+ENV PATH=$PATH:/home/runner/externals/node24/bin
+USER runner
+```
+
+A workflow next to it can build the image on every change. This one is for GitHub Actions and pushes to ghcr.io:
+
+```yaml
+# .github/workflows/runner-image.yml
+on:
+  push:
+    branches: [main]
+    paths: [runner.Dockerfile]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions: {contents: read, packages: write}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          file: runner.Dockerfile
+          push: true
+          tags: ghcr.io/my-org/runner:${{ github.sha }}
+```
+
+It builds for amd64; for arm64 nodes add `platforms` and QEMU. Then set `jobImage` to the new tag. The `ENV` line puts the image's Node.js on the `PATH`, which only `Host` mode does by itself, so in `DinD` mode the same image works in a label: `native:docker://ghcr.io/my-org/runner:<tag>`.
 
 Because every job gets a fresh pod, host mode does not share state between jobs either, unless the set has a [cache](runnerscaleset.md#cache): its secret is readable by the steps.
+
+## Private images
+
+Put the registry login in a Secret in the scale set's namespace, and name it in the set:
+
+```bash
+kubectl -n ci create secret docker-registry registry-login \
+  --docker-server=ghcr.io --docker-username=<user> --docker-password=<token>
+```
+
+```yaml
+spec:
+  imagePullSecretRef:
+    name: registry-login
+```
+
+The Secret must be of type `kubernetes.io/dockerconfigjson`, which this command creates. In `DinD` mode runner pods don't start without it; in `Host` mode only pulling a private image fails. The pod's events say why. Kubernetes uses it for the images of the pod and of the cache server. In `DinD` mode the runner also uses it for the images that labels and workflows name, so any workflow the set serves can run an image this login opens: give it read access only. Steps don't see the login itself, with the same exceptions as for the [cache secret](runnerscaleset.md#cache) in `DinD` mode.
 
 ## Not supported (yet)
 

@@ -55,6 +55,17 @@ spec:
   maxRunners: 5
 ```
 
+Or let Helm create it, one release per set. The values are the fields of `spec`:
+
+```bash
+helm install linux oci://ghcr.io/quotesystemx/forgejo-runner-scale-set --namespace ci \
+  --set forgejo.url=https://code.example.com \
+  --set forgejo.scope.kind=Repository,forgejo.scope.owner=my-org,forgejo.scope.repository=my-repo \
+  --set 'labels={k8s:host}'
+```
+
+This chart uses [Host mode](container-modes.md#host) unless told otherwise: steps run in a public image, without Docker and without privileged pods. Its [`values.yaml`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dist/scale-set-chart/values.yaml) shows how to set your own image and the login for it.
+
 Then use the label in a workflow:
 
 ```yaml

@@ -277,6 +277,23 @@ spec:
                 - tokenSecretRef
                 - url
                 type: object
+              imagePullSecretRef:
+                description: |-
+                  ImagePullSecretRef names a Secret of type kubernetes.io/dockerconfigjson
+                  with access to private images: those of the pod, and in DinD mode the
+                  ones the labels and workflows name.
+                properties:
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
               jobHandle:
                 description: |-
                   JobHandle pins the runner to one attempt of one job (one-job --handle):
@@ -287,6 +304,13 @@ spec:
                 description: JobID is the Forgejo job the handle belongs to, for display.
                 format: int64
                 type: integer
+              jobImage:
+                description: |-
+                  JobImage is what job steps run in (Host mode only; in DinD mode the
+                  label names the image). It needs a shell and the tools the jobs use, not
+                  forgejo-runner: the operator adds that from RunnerImage. Defaults to
+                  GitHub's public ghcr.io/actions/actions-runner.
+                type: string
               labels:
                 description: |-
                   Labels the runners advertise, in forgejo-runner form

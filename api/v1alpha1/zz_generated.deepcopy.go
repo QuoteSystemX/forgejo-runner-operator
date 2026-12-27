@@ -359,6 +359,11 @@ func (in *RunnerTemplate) DeepCopyInto(out *RunnerTemplate) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.ImagePullSecretRef != nil {
+		in, out := &in.ImagePullSecretRef, &out.ImagePullSecretRef
+		*out = new(corev1.LocalObjectReference)
+		**out = **in
+	}
 	if in.DinD != nil {
 		in, out := &in.DinD, &out.DinD
 		*out = new(DinDConfig)

@@ -203,8 +203,9 @@ not connect.
   `dind.mtu` sets the bridge MTU, which overlay networks (VXLAN, MTU 1450)
   need, or large downloads stall.
 - **Host**: labels use the `host` scheme and steps run in the runner
-  container. No privilege. The runner image must carry the job's tooling,
-  so users supply their own image.
+  container. No privilege. `jobImage` carries the job's tooling, by default
+  ARC's public image; an init container copies the static forgejo-runner
+  binary into it, so the two images are updated apart.
 - Later: rootless DinD, and user-namespaced pods (`hostUsers: false`) to
   take the root out of "privileged".
 

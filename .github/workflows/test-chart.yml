@@ -48,7 +48,7 @@ jobs:
 
       - name: Lint Helm Chart
         run: |
-          helm lint ./dist/chart
+          helm lint ./dist/chart ./dist/scale-set-chart
 
 # TODO: Uncomment if cert-manager is enabled
 #      - name: Install cert-manager via Helm
@@ -83,6 +83,11 @@ jobs:
       - name: Install Helm chart for project
         run: |
           helm install my-release ./dist/chart --create-namespace --namespace forgejo-runner-operator-system
+
+      - name: Install a scale set
+        run: |
+          helm install my-runners ./dist/scale-set-chart --namespace forgejo-runner-operator-system \
+            --set forgejo.url=https://code.example.com --set 'labels={k8s:host}'
 
       - name: Check Helm release status
         run: |

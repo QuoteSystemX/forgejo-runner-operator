@@ -108,7 +108,10 @@ func TestCacheObjects(t *testing.T) {
 	rss := &actionsv1alpha1.RunnerScaleSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "linux", Namespace: "ci"},
 		Spec: actionsv1alpha1.RunnerScaleSetSpec{
-			RunnerTemplate: actionsv1alpha1.RunnerTemplate{RunnerImage: "runner:13"},
+			RunnerTemplate: actionsv1alpha1.RunnerTemplate{
+				RunnerImage:        "runner:13",
+				ImagePullSecretRef: &corev1.LocalObjectReference{Name: "registry"},
+			},
 			Cache: &actionsv1alpha1.CacheConfig{
 				NodeSelector: map[string]string{"kubernetes.io/hostname": "worker"},
 			},
@@ -129,6 +132,9 @@ func TestCacheObjects(t *testing.T) {
 	pod := dep.Spec.Template.Spec
 	if pod.NodeSelector["kubernetes.io/hostname"] != "worker" {
 		t.Errorf("nodeSelector not applied: %v", pod.NodeSelector)
+	}
+	if len(pod.ImagePullSecrets) != 1 || pod.ImagePullSecrets[0].Name != "registry" {
+		t.Errorf("imagePullSecrets = %v", pod.ImagePullSecrets)
 	}
 	c := pod.Containers[0]
 	if c.Image != "runner:13" {
