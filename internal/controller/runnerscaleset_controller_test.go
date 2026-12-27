@@ -178,6 +178,55 @@ var _ = Describe("RunnerScaleSet controller", func() {
 		Expect(names).To(ConsistOf("linux-idle-0", "linux-idle-1"))
 	})
 
+	It("retires an idle runner, but not one that has just taken a job", func() {
+		rss := newScaleSet(2, 10)
+		Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+		reconcileSet(rss)
+		idleID, busyID := fake.addRunner("linux-idle-0", ""), fake.addRunner("linux-idle-1", "")
+		setPhase("linux-idle-0", actionsv1alpha1.EphemeralRunnerRegistered, idleID)
+		setPhase("linux-idle-1", actionsv1alpha1.EphemeralRunnerRegistered, busyID)
+		// Forgejo says it is busy; its EphemeralRunner hasn't noticed yet.
+		fake.setRunnerStatus(busyID, "active")
+
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rss), rss)).To(Succeed())
+		rss.Spec.MinRunners = 0
+		rss.Spec.Labels = []string{"docker:docker://node:26"}
+		Expect(k8sClient.Update(ctx, rss)).To(Succeed())
+		reconcileSet(rss)
+		Expect(runners()).To(HaveLen(1))
+		Expect(runners()[0].Name).To(Equal("linux-idle-1"))
+		Expect(fake.wasDeleted(idleID)).To(BeTrue())
+		Expect(fake.wasDeleted(busyID)).To(BeFalse())
+	})
+
+	It("retires a runner in the Forgejo it is registered with, and gives up if that one is gone", func() {
+		rss := newScaleSet(2, 2)
+		Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+		reconcileSet(rss)
+		first, second := fake.addRunner("linux-idle-0", ""), fake.addRunner("linux-idle-1", "")
+		setPhase("linux-idle-0", actionsv1alpha1.EphemeralRunnerRegistered, first)
+		setPhase("linux-idle-1", actionsv1alpha1.EphemeralRunnerRegistered, second)
+		fake.setRunnerStatus(second, "active")
+
+		moved := newFakeForgejo()
+		defer moved.Close()
+		Expect(moved.addRunner("someone else's", "")).To(Equal(first))
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rss), rss)).To(Succeed())
+		rss.Spec.Forgejo.URL = moved.URL
+		Expect(k8sClient.Update(ctx, rss)).To(Succeed())
+		reconcileSet(rss)
+		Expect(runners()).To(HaveLen(1))
+		Expect(runners()[0].Name).To(Equal("linux-idle-1"))
+		Expect(fake.wasDeleted(first)).To(BeTrue())
+		Expect(moved.wasDeleted(first)).To(BeFalse())
+
+		fake.setForbid(true)
+		reconcileSet(rss)
+		for _, er := range runners() {
+			Expect(er.Spec.Forgejo.URL).To(Equal(moved.URL))
+		}
+	})
+
 	It("deletes runners that finished their job", func() {
 		rss := newScaleSet(0, 10)
 		Expect(k8sClient.Create(ctx, rss)).To(Succeed())

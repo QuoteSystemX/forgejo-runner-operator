@@ -33,11 +33,11 @@ Every `pollInterval`, the operator asks Forgejo for the scope's active jobs and:
 - **Shares the slots between repositories.** A free slot goes to the repository with the fewest runners in the set (not counting idle ones that took a job), so one repository with many jobs doesn't keep the others waiting. Within a repository, the oldest job comes first.
 - **Lets held jobs step aside.** Forgejo reports a job held back by a [concurrency group](https://forgejo.org/docs/latest/user/actions/reference/#concurrency) as waiting too. Its runner uses a slot only while no other job needs it. When more jobs wait than the set has slots, a held job may start later than Forgejo releases it: usually within about a minute, but with many held jobs it can take a minute (or a slow pod start) for each held job without a runner (see [the design](design.md#held-jobs)).
 - **Keeps `minRunners` idle runners** that take any job they can serve. They save the pod start-up time, at the cost of pods waiting around. With at least one, Forgejo also stops marking the workflows with "No matching online runner with label", which it does whenever no runner is registered.
-- **Deletes finished runners.** Succeeded runners go at once. Failed ones stay until an hour after their creation so you can look at them, or only a minute if their job is still waiting for a runner (see [EphemeralRunner](ephemeralrunner.md#debugging)).
+- **Deletes finished runners.** Succeeded runners go at once. Failed ones stay until an hour after their creation so you can look at them, or only a minute if their job is still waiting for a runner. Of failed idle runners only the newest stays, and a replacement starts at most once a minute (see [EphemeralRunner](ephemeralrunner.md#debugging)).
 - **Stops cancelled jobs:** when a running job is cancelled, its pod is deleted within about 15 seconds, plus the pod's termination grace period.
 - **Cleans up runners that lost their job:** for example when the job was cancelled, or an idle runner took it first.
 
-Changing the spec applies to new runners. Idle runners are replaced. Runners already bound to a job keep the settings they started with.
+Changing the spec applies to new runners. Idle runners are replaced, and those above a lowered `minRunners` are removed. Runners that have a job, or are bound to one, keep the settings they started with. Before you move a set to another Forgejo or token, keep the old ones working until its runners are gone: they are deregistered with the settings they started with. If the old Forgejo is lost for good, their EphemeralRunners stay in `Terminating` until you remove the finalizer.
 
 Deleting a `RunnerScaleSet` deletes its runners and their Forgejo registrations.
 
@@ -95,6 +95,8 @@ spec:
       valid_volumes:
         - "**"
 ```
+
+Keep `runner.report_interval` under 10 seconds (the default is 1): Forgejo takes a runner that reports less often for an idle one, and the operator may then remove it together with its job.
 
 Leave out the `server` section: the operator gives each runner its connection settings on the command line. Run `forgejo-runner generate-config` for every option.
 

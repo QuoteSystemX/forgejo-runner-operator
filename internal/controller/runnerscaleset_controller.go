@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -121,7 +122,7 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		meta.RemoveStatusCondition(&rss.Status.Conditions, ConditionCacheReady)
 	}
 
-	fc, err := r.forgejoClient(ctx, &rss)
+	fc, err := r.forgejoClient(ctx, rss.Namespace, rss.Spec.Forgejo)
 	if err != nil {
 		return ctrl.Result{RequeueAfter: poll}, r.setNotReady(ctx, &rss, statusBase, "ForgejoUnavailable", err)
 	}
@@ -165,6 +166,11 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	for _, er := range plan.Delete {
 		if err := r.Delete(ctx, er); client.IgnoreNotFound(err) != nil {
 			return ctrl.Result{}, err
+		}
+	}
+	for _, er := range plan.Retire {
+		if err := r.retire(ctx, &rss, er); err != nil {
+			log.Error(err, "retiring an idle runner", "ephemeralRunner", er.Name)
 		}
 	}
 	for _, er := range plan.CheckBound {
@@ -218,6 +224,49 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	return ctrl.Result{RequeueAfter: poll}, nil
 }
 
+// retire deletes an idle runner unless it has taken a job, or finished one. Its
+// registration goes first, so that it can't take a job on its way out.
+func (r *RunnerScaleSetReconciler) retire(
+	ctx context.Context, rss *actionsv1alpha1.RunnerScaleSet, er *actionsv1alpha1.EphemeralRunner,
+) error {
+	if er.Status.RunnerID != 0 {
+		removed, err := r.deregisterIdle(ctx, er)
+		// A Forgejo the set has moved away from may never answer again, and
+		// its runner would hold a slot forever.
+		moved := !equality.Semantic.DeepEqual(er.Spec.Forgejo, rss.Spec.Forgejo)
+		if err != nil && !moved {
+			return err
+		}
+		if err == nil && !removed {
+			return nil
+		}
+	}
+	return client.IgnoreNotFound(r.Delete(ctx, er))
+}
+
+// deregisterIdle removes a runner's registration where it was made, which may
+// not be where its scale set points now. It leaves a runner that has a job, or
+// that Forgejo no longer knows: the runner's own controller ends that one.
+func (r *RunnerScaleSetReconciler) deregisterIdle(
+	ctx context.Context, er *actionsv1alpha1.EphemeralRunner,
+) (removed bool, err error) {
+	fc, err := r.forgejoClient(ctx, er.Namespace, er.Spec.Forgejo)
+	if err != nil {
+		return false, err
+	}
+	scope := forgejoScope(er.Spec.Forgejo.Scope)
+	runner, err := fc.GetRunner(ctx, scope, er.Status.RunnerID)
+	switch {
+	case forgejo.IsNotFound(err):
+		return false, nil
+	case err != nil:
+		return false, err
+	case runner.Status == forgejo.RunnerStatusActive:
+		return false, nil
+	}
+	return true, fc.DeleteRunner(ctx, scope, er.Status.RunnerID)
+}
+
 // lostItsJob reports whether a bound runner, whose job is no longer waiting,
 // will never run it: it is not busy in Forgejo, and has had time to start since
 // it was created and since the job was last waiting (zero if unknown).
@@ -239,7 +288,7 @@ func (r *RunnerScaleSetReconciler) lostItsJob(
 	case err != nil:
 		return false, err
 	}
-	return runner.Status != "active", nil
+	return runner.Status != forgejo.RunnerStatusActive, nil
 }
 
 // createRunner creates an EphemeralRunner with a deterministic name, so a
@@ -377,13 +426,13 @@ func explainAPIError(err error) error {
 }
 
 func (r *RunnerScaleSetReconciler) forgejoClient(
-	ctx context.Context, rss *actionsv1alpha1.RunnerScaleSet,
+	ctx context.Context, namespace string, cfg actionsv1alpha1.ForgejoConfig,
 ) (*forgejo.Client, error) {
 	factory := r.NewForgejoClient
 	if factory == nil {
 		factory = NewForgejoClient
 	}
-	return factory(ctx, r.Client, rss.Namespace, rss.Spec.Forgejo)
+	return factory(ctx, r.Client, namespace, cfg)
 }
 
 // forget drops what is kept in memory about a deleted scale set.

@@ -335,11 +335,46 @@ func TestPlanScaleReplacesOnlyIdleRunnersOnTemplateChange(t *testing.T) {
 		runnerFor("bound-old", "a", "old", actionsv1alpha1.EphemeralRunnerRegistered, time.Minute),
 	}
 	p := planScale([]forgejo.Job{waitingJob(1, "a")}, runners, nil, 1, 10, "new", planNow)
-	if got := names(p.Delete); !slices.Equal(got, []string{"idle-old"}) {
-		t.Errorf("Delete = %v, want only the idle runner", got)
+	if got := names(p.Retire); !slices.Equal(got, []string{"idle-old"}) || len(p.Delete) != 0 {
+		t.Errorf("Retire = %v, Delete = %v, want only the idle runner to retire", got, names(p.Delete))
 	}
 	if p.NewIdle != 1 {
 		t.Errorf("NewIdle = %d, want 1 to replace it", p.NewIdle)
+	}
+	// It may turn out to be busy, so it holds its slot until it is gone.
+	if p := planScale(nil, runners[:1], nil, 1, 1, "new", planNow); p.NewIdle != 0 {
+		t.Errorf("NewIdle = %d, want 0 while the old runner holds the only slot", p.NewIdle)
+	}
+}
+
+func TestPlanScaleRetiresIdleRunnersAboveMin(t *testing.T) {
+	runners := []*actionsv1alpha1.EphemeralRunner{
+		runnerFor("idle-0", "", "h", actionsv1alpha1.EphemeralRunnerPending, time.Minute),
+		runnerFor("idle-2", "", "h", actionsv1alpha1.EphemeralRunnerRegistered, time.Minute),
+		runnerFor("idle-1", "", "h", actionsv1alpha1.EphemeralRunnerRegistered, time.Minute),
+		runnerFor("busy", "", "h", actionsv1alpha1.EphemeralRunnerRunning, time.Minute),
+	}
+	for minRunners, want := range map[int][]string{3: nil, 1: {"idle-2", "idle-0"}, 0: {"idle-1", "idle-2", "idle-0"}} {
+		p := planScale(nil, runners, nil, minRunners, 10, "h", planNow)
+		if got := names(p.Retire); !slices.Equal(got, want) || p.NewIdle != 0 {
+			t.Errorf("min %d: Retire = %v, NewIdle = %d, want %v and 0", minRunners, got, p.NewIdle, want)
+		}
+	}
+}
+
+func TestPlanScalePausesAfterAnIdleRunnerFailed(t *testing.T) {
+	failed := func(name string, age time.Duration) *actionsv1alpha1.EphemeralRunner {
+		return runnerFor(name, "", "h", actionsv1alpha1.EphemeralRunnerFailed, age)
+	}
+	p := planScale(nil, []*actionsv1alpha1.EphemeralRunner{failed("idle-0", 30*time.Second)}, nil, 1, 10, "h", planNow)
+	if p.NewIdle != 0 || len(p.Delete) != 0 {
+		t.Errorf("NewIdle = %d, Delete = %v, want nothing yet", p.NewIdle, names(p.Delete))
+	}
+	p = planScale(nil, []*actionsv1alpha1.EphemeralRunner{
+		failed("idle-0", 3*time.Minute), failed("idle-1", 2*time.Minute),
+	}, nil, 1, 10, "h", planNow)
+	if got := names(p.Delete); p.NewIdle != 1 || !slices.Equal(got, []string{"idle-0"}) {
+		t.Errorf("NewIdle = %d, Delete = %v, want 1 and [idle-0]: the newest is kept", p.NewIdle, got)
 	}
 }
 

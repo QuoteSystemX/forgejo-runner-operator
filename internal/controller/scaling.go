@@ -21,7 +21,8 @@ import (
 const failedRunnerRetention = time.Hour
 
 // failedRunnerRetryDelay replaces failedRunnerRetention while the runner's job
-// still waits: the job gets no new runner until the failed one is deleted.
+// still waits: the job gets no new runner until the failed one is deleted. It is
+// also how long after the start of a failed idle runner the next one may start.
 const failedRunnerRetryDelay = time.Minute
 
 // heldAfter is how long a runner must have been online without its job for the
@@ -99,6 +100,42 @@ func finished(er *actionsv1alpha1.EphemeralRunner) bool {
 		er.Status.Phase == actionsv1alpha1.EphemeralRunnerFailed
 }
 
+// registered is 1 for a runner that can take a job, 0 for one still starting.
+func registered(er *actionsv1alpha1.EphemeralRunner) int {
+	if er.Status.Phase == actionsv1alpha1.EphemeralRunnerRegistered {
+		return 1
+	}
+	return 0
+}
+
+// newestFailedIdle returns the failed idle runner created last, or nil.
+func newestFailedIdle(runners []*actionsv1alpha1.EphemeralRunner) *actionsv1alpha1.EphemeralRunner {
+	var newest *actionsv1alpha1.EphemeralRunner
+	for _, er := range runners {
+		if er.Spec.JobHandle == "" && er.Status.Phase == actionsv1alpha1.EphemeralRunnerFailed &&
+			(newest == nil || newest.CreationTimestamp.Before(&er.CreationTimestamp) ||
+				newest.CreationTimestamp.Equal(&er.CreationTimestamp) && newest.Name < er.Name) {
+			newest = er
+		}
+	}
+	return newest
+}
+
+// keepFinished reports whether a finished runner stays to be inspected. Of the
+// failed idle ones only failedIdle, the newest, does: they have no job that
+// would limit how many there can be.
+func keepFinished(
+	er *actionsv1alpha1.EphemeralRunner, jobWaits bool, failedIdle *actionsv1alpha1.EphemeralRunner, now time.Time,
+) bool {
+	retention := failedRunnerRetention
+	if jobWaits {
+		retention = failedRunnerRetryDelay
+	}
+	return er.Status.Phase == actionsv1alpha1.EphemeralRunnerFailed &&
+		now.Sub(er.CreationTimestamp.Time) < retention &&
+		(er.Spec.JobHandle != "" || er == failedIdle)
+}
+
 // heldBack reports whether Forgejo keeps a bound runner's job from it, as it
 // does with a job whose concurrency group is busy.
 func heldBack(er *actionsv1alpha1.EphemeralRunner, now time.Time) bool {
@@ -166,9 +203,12 @@ type scalePlan struct {
 	BindJobs []forgejo.Job
 	// NewIdle is how many handle-less runners to add for minRunners.
 	NewIdle int
-	// Delete are runners to remove now: finished ones, and idle ones built
-	// from an outdated template.
+	// Delete are finished runners to remove now.
 	Delete []*actionsv1alpha1.EphemeralRunner
+	// Retire are idle runners the set no longer wants: built from an outdated
+	// template, or more than minRunners. One may have taken a job that its
+	// phase doesn't show yet; the caller asks Forgejo before deleting.
+	Retire []*actionsv1alpha1.EphemeralRunner
 	// CheckBound are bound runners whose job is no longer waiting and that
 	// have not reported running it. They may have lost their job to another
 	// runner, or it was cancelled; the caller asks Forgejo before deleting.
@@ -212,7 +252,9 @@ func planScale(
 	slices.SortFunc(waitingJobs, func(a, b forgejo.Job) int { return cmp.Compare(a.ID, b.ID) })
 
 	bound := map[string]bool{}
-	active, idle := 0, 0
+	active := 0
+	var idle []*actionsv1alpha1.EphemeralRunner
+	failedIdle := newestFailedIdle(runners)
 	repoRunners := map[int64]int{}
 	var held []*actionsv1alpha1.EphemeralRunner
 	retrying := false // a runner is trying a job that was held before
@@ -226,13 +268,7 @@ func planScale(
 			continue
 		}
 		if finished(er) {
-			retention := failedRunnerRetention
-			if waiting[er.Spec.JobHandle] {
-				retention = failedRunnerRetryDelay
-			}
-			keep := er.Status.Phase == actionsv1alpha1.EphemeralRunnerFailed &&
-				now.Sub(er.CreationTimestamp.Time) < retention
-			if !keep {
+			if !keepFinished(er, waiting[er.Spec.JobHandle], failedIdle, now) {
 				p.Delete = append(p.Delete, er)
 			}
 			continue
@@ -242,11 +278,9 @@ func planScale(
 		case running:
 			p.Running++
 		case er.Spec.JobHandle == "" && er.Spec.TemplateHash != hash:
-			// An idle runner from an old template: replace it.
-			p.Delete = append(p.Delete, er)
-			continue
+			p.Retire = append(p.Retire, er)
 		case er.Spec.JobHandle == "":
-			idle++
+			idle = append(idle, er)
 		case !waiting[er.Spec.JobHandle]:
 			p.CheckBound = append(p.CheckBound, er)
 		case heldBack(er, now):
@@ -261,7 +295,7 @@ func planScale(
 		}
 		active++
 	}
-	p.Idle = idle
+	p.Idle = len(idle)
 	p.Current = active
 
 	var unbound []forgejo.Job
@@ -286,7 +320,18 @@ func planScale(
 		return cmp.Compare(b.Spec.JobID, a.Spec.JobID)
 	})
 	p.Release = held[:min(short, len(held))]
-	if need := minRunners - idle; need > 0 {
+	need := minRunners - len(idle)
+	switch {
+	case need < 0:
+		// The same ones every time, and those that are ready stay.
+		slices.SortFunc(idle, func(a, b *actionsv1alpha1.EphemeralRunner) int {
+			if a, b := registered(a), registered(b); a != b {
+				return cmp.Compare(b, a)
+			}
+			return cmp.Compare(a.Name, b.Name)
+		})
+		p.Retire = append(p.Retire, idle[minRunners:]...)
+	case failedIdle == nil || now.Sub(failedIdle.CreationTimestamp.Time) >= failedRunnerRetryDelay:
 		p.NewIdle = min(need, free)
 	}
 	return p
