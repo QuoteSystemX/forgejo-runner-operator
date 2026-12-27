@@ -74,6 +74,9 @@ type Job struct {
 // JobStatusWaiting is the status of a job no runner has taken yet.
 const JobStatusWaiting = "waiting"
 
+// JobStatusRunning is the status of a job a runner has taken.
+const JobStatusRunning = "running"
+
 // RunnerStatusActive is the status of a runner that has a job.
 const RunnerStatusActive = "active"
 

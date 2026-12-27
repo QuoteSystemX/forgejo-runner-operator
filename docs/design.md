@@ -77,7 +77,8 @@ Each `pollInterval`:
    `minRunners`. The total is capped at `maxRunners`. A free slot goes to the
    repository with the fewest runners in the set, and there to its oldest job.
    Jobs known to be [held](#held-jobs) come after all others, except the one
-   being tried again.
+   being tried again. A new job is left to a ready idle runner for the first
+   5 seconds.
 3. Create the missing EphemeralRunners. Delete finished ones (Failed ones
    an hour after their creation, so they can be inspected, or a minute after
    it while their job still waits, so that it gets a new runner). Of the
@@ -221,11 +222,12 @@ not connect.
 ## Open questions
 
 - **Idle runners vs `--handle`.** Handle-less idle runners (`minRunners > 0`)
-  can take a job that a handle-bound runner was created for. The bound runner
-  then loses its job, and the scale set deletes it (step 4 above), so it
-  self-heals at the cost of a wasted pod. An alternative: warm pods
-  that start dind and wait for the operator to hand them a handle (through a
-  file or annotation), then exec one-job.
+  take any job. So a new job is first left to a ready idle runner for a few
+  seconds, and gets a runner of its own only if it still waits then. If an idle
+  runner takes it later still, the bound runner loses its job and the scale set
+  deletes it (step 4 above), at the cost of a wasted pod. An alternative: warm
+  pods that start dind and wait for the operator to hand them a handle (through
+  a file or annotation), then exec one-job.
 - **Token scope.** Forgejo checks ownership, not collaborator rights: a
   repository admin who doesn't own the repository gets `403 user should be
   the owner of the repo`. Still to confirm: the minimal permission per scope

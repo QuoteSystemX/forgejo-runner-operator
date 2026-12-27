@@ -29,6 +29,10 @@ const failedRunnerRetryDelay = time.Minute
 // job to count as held back by Forgejo. Runners ask for it every 2 seconds.
 const heldAfter = 10 * time.Second
 
+// idleHeadStart is how long a waiting job is left to an idle runner, which asks
+// for jobs every 2 seconds, before it gets a runner of its own.
+const idleHeadStart = 5 * time.Second
+
 // heldRetryDelay is how long after the last runner of a held job was given up a
 // scale set without a slot to spare tries a held job again. It counts for the
 // set, not the job: many held jobs must not take the slots of all others.
@@ -119,6 +123,40 @@ func newestFailedIdle(runners []*actionsv1alpha1.EphemeralRunner) *actionsv1alph
 		}
 	}
 	return newest
+}
+
+// spareIdle returns how many idle runners are ready and have no job yet. Their
+// phase shows late that they have one. Forgejo's list shows it at once: as a
+// running job that no runner here is bound to. runningIdle of those jobs belong
+// to runners that already left the idle ones.
+func spareIdle(
+	idle []*actionsv1alpha1.EphemeralRunner, runningIdle int, jobs []forgejo.Job, bound map[string]bool,
+) int {
+	ready := 0
+	for _, er := range idle {
+		ready += registered(er)
+	}
+	taken := -runningIdle
+	for _, j := range jobs {
+		if j.Status == forgejo.JobStatusRunning && !bound[j.Handle] {
+			taken++
+		}
+	}
+	return ready - max(taken, 0)
+}
+
+// leaveToIdle takes out of jobs, oldest first, the ones spare idle runners are
+// about to take. A runner bound to such a job would lose it and only cost a pod.
+func leaveToIdle(jobs []forgejo.Job, times map[string]jobTimes, spare int, now time.Time) []forgejo.Job {
+	var left []forgejo.Job
+	for _, j := range jobs {
+		if t := times[j.Handle]; spare > 0 && t.held.IsZero() && now.Sub(t.firstSeen) < idleHeadStart {
+			spare--
+			continue
+		}
+		left = append(left, j)
+	}
+	return left
 }
 
 // keepFinished reports whether a finished runner stays to be inspected. Of the
@@ -252,7 +290,7 @@ func planScale(
 	slices.SortFunc(waitingJobs, func(a, b forgejo.Job) int { return cmp.Compare(a.ID, b.ID) })
 
 	bound := map[string]bool{}
-	active := 0
+	active, runningIdle := 0, 0
 	var idle []*actionsv1alpha1.EphemeralRunner
 	failedIdle := newestFailedIdle(runners)
 	repoRunners := map[int64]int{}
@@ -277,6 +315,9 @@ func planScale(
 		switch {
 		case running:
 			p.Running++
+			if er.Spec.JobHandle == "" {
+				runningIdle++
+			}
 		case er.Spec.JobHandle == "" && er.Spec.TemplateHash != hash:
 			p.Retire = append(p.Retire, er)
 		case er.Spec.JobHandle == "":
@@ -310,6 +351,8 @@ func planScale(
 			unbound = append(unbound, j)
 		}
 	}
+	unbound = leaveToIdle(unbound, times, spareIdle(idle, runningIdle, jobs, bound), now)
+
 	free := max(maxRunners-active, 0)
 	var short int
 	mayRetry := !retrying && now.Sub(lastTry) >= heldRetryDelay
