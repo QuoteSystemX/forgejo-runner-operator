@@ -32,7 +32,7 @@ Without cert-manager (`certmanager.enable: false`) the endpoint uses a self-sign
 
 ## Grafana dashboard
 
-[`dashboards/forgejo-runner-operator.json`](https://github.com/duchaineo1/forgejo-runner-operator/blob/main/dashboards/forgejo-runner-operator.json) shows the metrics below: scale set sizes against `maxRunners`, job queue and runner startup times, runner outcomes, Forgejo API health, and the controllers' reconcile errors and work queues. Import it in Grafana (*Dashboards → New → Import*) and pick your Prometheus data source. With the Grafana Operator:
+[`dashboards/forgejo-runner-operator.json`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dashboards/forgejo-runner-operator.json) shows the metrics below: scale set sizes against `maxRunners`, job queue and runner startup times, runner outcomes, Forgejo API health, and the controllers' reconcile errors and work queues. Import it in Grafana (*Dashboards → New → Import*) and pick your Prometheus data source. With the Grafana Operator:
 
 ```yaml
 apiVersion: grafana.integreatly.org/v1beta1
@@ -43,7 +43,7 @@ spec:
   instanceSelector:
     matchLabels:
       dashboards: grafana
-  url: https://raw.githubusercontent.com/duchaineo1/forgejo-runner-operator/main/dashboards/forgejo-runner-operator.json
+  url: https://raw.githubusercontent.com/QuoteSystemX/forgejo-runner-operator/main/dashboards/forgejo-runner-operator.json
   datasources:
     - inputName: DS_PROMETHEUS
       datasourceName: Prometheus

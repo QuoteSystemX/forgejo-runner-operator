@@ -1,8 +1,7 @@
 site_name: forgejo-runner-operator
 site_description: A Kubernetes operator to run Forgejo Actions jobs in ephemeral pods
-site_url: https://duchaineo1.github.io/forgejo-runner-operator/
-repo_url: https://github.com/duchaineo1/forgejo-runner-operator
-repo_name: duchaineo1/forgejo-runner-operator
+repo_url: https://github.com/QuoteSystemX/forgejo-runner-operator
+repo_name: QuoteSystemX/forgejo-runner-operator
 
 theme:
   name: material

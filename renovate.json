@@ -65,7 +65,7 @@
     },
     {
       "description": "our own image in the chart: release.yml sets the tag at release time",
-      "matchPackageNames": ["ghcr.io/duchaineo1/forgejo-runner-operator"],
+      "matchPackageNames": ["ghcr.io/quotesystemx/forgejo-runner-operator"],
       "enabled": false
     }
   ]
