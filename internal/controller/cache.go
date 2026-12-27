@@ -52,11 +52,11 @@ import (
 // that repository. The secret never reaches job containers.
 const (
 	// LabelCacheServer marks the cache server pod of a scale set.
-	LabelCacheServer = "actions.duchaine.dev/cache-server"
+	LabelCacheServer = "actions.quotesystemx.github.io/cache-server"
 
 	// SpecHashAnnotation records the desired spec an object was last written
 	// from, so unchanged objects aren't rewritten on every poll.
-	SpecHashAnnotation = "actions.duchaine.dev/spec-hash"
+	SpecHashAnnotation = "actions.quotesystemx.github.io/spec-hash"
 
 	// Keys of the cache Secret: the shared secret, and the cache server's
 	// config file, which reads the secret from a file instead of a flag.

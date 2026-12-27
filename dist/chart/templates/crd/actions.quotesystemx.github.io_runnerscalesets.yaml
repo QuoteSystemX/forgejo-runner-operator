@@ -10,9 +10,9 @@ metadata:
     "helm.sh/resource-policy": keep
     {{- end }}
     controller-gen.kubebuilder.io/version: v0.23.0
-  name: runnerscalesets.actions.duchaine.dev
+  name: runnerscalesets.actions.quotesystemx.github.io
 spec:
-  group: actions.duchaine.dev
+  group: actions.quotesystemx.github.io
   names:
     kind: RunnerScaleSet
     listKind: RunnerScaleSetList

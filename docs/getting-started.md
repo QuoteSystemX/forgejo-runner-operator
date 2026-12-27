@@ -3,11 +3,13 @@
 ## Install the operator
 
 ```bash
-helm install forgejo-runner-operator oci://ghcr.io/duchaineo1/forgejo-runner-operator \
+helm install forgejo-runner-operator oci://ghcr.io/quotesystemx/forgejo-runner-operator \
   --namespace forgejo-runner-operator --create-namespace
 ```
 
-This installs the CRDs and the controller. Chart values are documented in [`dist/chart/values.yaml`](https://github.com/duchaineo1/forgejo-runner-operator/blob/main/dist/chart/values.yaml).
+This fork has no stable release yet. A trial version has to be named: add `--version X.Y.Z-rc.N`, taken from the [tags](https://github.com/QuoteSystemX/forgejo-runner-operator/tags) (only tags with `-rc` have a published package).
+
+This installs the CRDs and the controller. Chart values are documented in [`dist/chart/values.yaml`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dist/chart/values.yaml).
 
 ## Create a Forgejo token
 
@@ -20,7 +22,7 @@ The operator registers and deletes runners through the Forgejo API. Forgejo only
 | `User` | every repository of the token's user | that user | `write:user` |
 | `Instance` | the whole instance | a site administrator | `write:admin` |
 
-So far only the `Repository` scope has been tested end to end. The permissions in the other rows follow Forgejo's token permission model.
+The `Repository` and `Organization` scopes have been tested end to end. The permissions in the other rows follow Forgejo's token permission model.
 
 Store the token in a Secret in the namespace the runners will run in:
 
@@ -34,7 +36,7 @@ The token is read only by the operator. It never goes into runner pods.
 ## Create a runner scale set
 
 ```yaml
-apiVersion: actions.duchaine.dev/v1alpha1
+apiVersion: actions.quotesystemx.github.io/v1alpha1
 kind: RunnerScaleSet
 metadata:
   name: linux

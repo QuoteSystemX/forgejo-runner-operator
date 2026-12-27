@@ -45,7 +45,7 @@ const (
 
 // AnnotationJobFirstSeen records on a bound EphemeralRunner when the scale set
 // first saw its job waiting, so queue time can be measured when the job starts.
-const AnnotationJobFirstSeen = "actions.duchaine.dev/job-first-seen"
+const AnnotationJobFirstSeen = "actions.quotesystemx.github.io/job-first-seen"
 
 var (
 	scaleSetLabels = []string{metricLabelNamespace, metricLabelScaleSet}

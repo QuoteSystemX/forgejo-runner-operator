@@ -8,7 +8,7 @@ controllerManager:
   imagePullSecrets: []
   container:
     image:
-      repository: ghcr.io/duchaineo1/forgejo-runner-operator
+      repository: ghcr.io/quotesystemx/forgejo-runner-operator
       # Defaults to the chart's appVersion.
       tag: ""
     imagePullPolicy: IfNotPresent

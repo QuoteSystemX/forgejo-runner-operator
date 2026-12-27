@@ -2,8 +2,8 @@
 # since it depends on service name and namespace that are out of this kustomize package.
 # It should be run by config/default
 resources:
-- bases/actions.duchaine.dev_runnerscalesets.yaml
-- bases/actions.duchaine.dev_ephemeralrunners.yaml
+- bases/actions.quotesystemx.github.io_runnerscalesets.yaml
+- bases/actions.quotesystemx.github.io_ephemeralrunners.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

@@ -48,7 +48,7 @@
       "type": "link",
       "targetBlank": true,
       "icon": "doc",
-      "url": "https://duchaineo1.github.io/forgejo-runner-operator/metrics/"
+      "url": "https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/docs/metrics.md"
     }
   ],
   "panels": [

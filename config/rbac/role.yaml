@@ -37,7 +37,7 @@ rules:
   - list
   - watch
 - apiGroups:
-  - actions.duchaine.dev
+  - actions.quotesystemx.github.io
   resources:
   - ephemeralrunners
   - runnerscalesets
@@ -50,14 +50,14 @@ rules:
   - update
   - watch
 - apiGroups:
-  - actions.duchaine.dev
+  - actions.quotesystemx.github.io
   resources:
   - ephemeralrunners/finalizers
   - runnerscalesets/finalizers
   verbs:
   - update
 - apiGroups:
-  - actions.duchaine.dev
+  - actions.quotesystemx.github.io
   resources:
   - ephemeralrunners/status
   - runnerscalesets/status

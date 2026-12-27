@@ -16,7 +16,7 @@ limitations under the License.
 
 // Package v1alpha1 contains API Schema definitions for the actions v1alpha1 API group.
 // +kubebuilder:object:generate=true
-// +groupName=actions.duchaine.dev
+// +groupName=actions.quotesystemx.github.io
 package v1alpha1
 
 import (
@@ -27,7 +27,7 @@ import (
 
 var (
 	// GroupVersion is group version used to register these objects.
-	GroupVersion = schema.GroupVersion{Group: "actions.duchaine.dev", Version: "v1alpha1"}
+	GroupVersion = schema.GroupVersion{Group: "actions.quotesystemx.github.io", Version: "v1alpha1"}
 
 	// SchemeBuilder is used to add go types to the GroupVersionKind scheme.
 	SchemeBuilder = runtime.NewSchemeBuilder(addKnownTypes)

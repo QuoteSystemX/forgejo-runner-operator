@@ -73,10 +73,10 @@ type RunnerScaleSetReconciler struct {
 	jobs jobTracker
 }
 
-// +kubebuilder:rbac:groups=actions.duchaine.dev,resources=runnerscalesets,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=actions.duchaine.dev,resources=runnerscalesets/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=actions.duchaine.dev,resources=runnerscalesets/finalizers,verbs=update
-// +kubebuilder:rbac:groups=actions.duchaine.dev,resources=ephemeralrunners,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=actions.quotesystemx.github.io,resources=runnerscalesets,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=actions.quotesystemx.github.io,resources=runnerscalesets/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=actions.quotesystemx.github.io,resources=runnerscalesets/finalizers,verbs=update
+// +kubebuilder:rbac:groups=actions.quotesystemx.github.io,resources=ephemeralrunners,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=services;persistentvolumeclaims,verbs=get;list;watch;create;update;patch;delete

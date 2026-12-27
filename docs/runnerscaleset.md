@@ -3,7 +3,7 @@
 A `RunnerScaleSet` is a pool of ephemeral runners that serve one set of labels at one Forgejo scope. The operator polls Forgejo for waiting jobs that the labels can serve and starts one [`EphemeralRunner`](ephemeralrunner.md) per job, up to `maxRunners`.
 
 ```yaml
-apiVersion: actions.duchaine.dev/v1alpha1
+apiVersion: actions.quotesystemx.github.io/v1alpha1
 kind: RunnerScaleSet
 metadata:
   name: linux
@@ -175,9 +175,9 @@ The same counts are exported as Prometheus [metrics](metrics.md), along with run
 
 | Label | Value |
 |---|---|
-| `actions.duchaine.dev/scale-set` | name of the RunnerScaleSet |
-| `actions.duchaine.dev/ephemeral-runner` | name of the EphemeralRunner |
-| `actions.duchaine.dev/template-hash` | hash of the settings the runner was built from |
-| `actions.duchaine.dev/cache-server` | name of the RunnerScaleSet, on its cache server pod |
+| `actions.quotesystemx.github.io/scale-set` | name of the RunnerScaleSet |
+| `actions.quotesystemx.github.io/ephemeral-runner` | name of the EphemeralRunner |
+| `actions.quotesystemx.github.io/template-hash` | hash of the settings the runner was built from |
+| `actions.quotesystemx.github.io/cache-server` | name of the RunnerScaleSet, on its cache server pod |
 
-EphemeralRunners created for a job also carry the annotation `actions.duchaine.dev/job-first-seen`: when the scale set first saw the job waiting, used for the `job_queue_seconds` [metric](metrics.md).
+EphemeralRunners created for a job also carry the annotation `actions.quotesystemx.github.io/job-first-seen`: when the scale set first saw the job waiting, used for the `job_queue_seconds` [metric](metrics.md).
