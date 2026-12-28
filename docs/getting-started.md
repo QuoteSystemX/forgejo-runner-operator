@@ -7,7 +7,7 @@ helm install forgejo-runner-operator oci://ghcr.io/quotesystemx/forgejo-runner-o
   --namespace forgejo-runner-operator --create-namespace
 ```
 
-This fork has no stable release yet. A trial version has to be named: add `--version X.Y.Z-rc.N`, taken from the [tags](https://github.com/QuoteSystemX/forgejo-runner-operator/tags) (only tags with `-rc` have a published package).
+This fork has no stable release yet. A trial version has to be named: add `--version X.Y.Z-rc.N`, taken from the [tags](https://github.com/QuoteSystemX/forgejo-runner-operator/tags) without the leading `v` (only tags with `-rc` have a published package).
 
 This installs the CRDs and the controller. Chart values are documented in [`dist/chart/values.yaml`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dist/chart/values.yaml).
 
@@ -59,6 +59,7 @@ Or let Helm create it, one release per set. The values are the fields of `spec`:
 
 ```bash
 helm install linux oci://ghcr.io/quotesystemx/forgejo-runner-scale-set --namespace ci \
+  --version X.Y.Z-rc.N \
   --set forgejo.url=https://code.example.com \
   --set forgejo.scope.kind=Repository,forgejo.scope.owner=my-org,forgejo.scope.repository=my-repo \
   --set 'labels={k8s:host}'

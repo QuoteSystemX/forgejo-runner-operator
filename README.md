@@ -2,32 +2,59 @@
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-A Kubernetes operator that runs [Forgejo Actions](https://forgejo.org/docs/latest/user/actions/) jobs in ephemeral pods, one fresh pod per job, inspired by GitHub's [actions-runner-controller](https://github.com/actions/actions-runner-controller).
+A Kubernetes operator that runs [Forgejo Actions](https://forgejo.org/docs/latest/user/actions/) jobs in ephemeral pods, one fresh pod per job, inspired by GitHub's [actions-runner-controller](https://github.com/actions/actions-runner-controller) (ARC).
 
-> **Status: early development.** Scaling from the job queue works against Forgejo 15 and 17, but the API is `v1alpha1` and may still change.
+> **Status: early development.** Tested with Forgejo 15 and 17, and CI runs jobs on a real Forgejo 17. There are only trial versions so far, and the API is `v1alpha1` and may still change.
 
-**Documentation: [docs/](docs/index.md)**
+**Documentation: [docs/](docs/index.md)** · [Getting started](docs/getting-started.md) · [Examples](docs/examples.md)
+
+## What it does
+
+- **Scales with the queue.** A `RunnerScaleSet` starts one runner per waiting job, up to `maxRunners`, and none when there is nothing to do. `minRunners` keeps some ready.
+- **A fresh pod per job.** Each runner gets its own short-lived registration and is deleted after its job.
+- **With or without Docker.** [`DinD`](docs/container-modes.md#dind) gives every job its own Docker daemon, for `services:`, `container:` and image builds. [`Host`](docs/container-modes.md#host) runs steps right in the pod, without privileged containers, in GitHub's public runner image or [your own](docs/container-modes.md#your-own-image).
+- **Shared cache.** An optional [cache server](docs/runnerscaleset.md#cache) per scale set makes `actions/cache` work across pods.
+- **One repository or all of them.** A set serves a repository, a user, an organization or the whole instance.
+- **Metrics.** [Prometheus metrics](docs/metrics.md), example alerts and a [Grafana dashboard](dashboards/forgejo-runner-operator.json).
 
 ## Install
 
+Requires Forgejo >= 15.0 and Kubernetes >= 1.29. Take the version from the [tags](https://github.com/QuoteSystemX/forgejo-runner-operator/tags), without the leading `v`; only those with `-rc` have a published package.
+
 ```bash
 helm install forgejo-runner-operator oci://ghcr.io/quotesystemx/forgejo-runner-operator \
-  --namespace forgejo-runner-operator --create-namespace
+  --version X.Y.Z-rc.N --namespace forgejo-runner-operator --create-namespace
 ```
 
-This fork has no stable release yet. A trial version has to be named: add `--version X.Y.Z-rc.N`, taken from the [tags](https://github.com/QuoteSystemX/forgejo-runner-operator/tags) (only tags with `-rc` have a published package).
+Then add runners. The token must belong to an owner of the organization and have the `write:organization` permission ([other scopes](docs/getting-started.md#create-a-forgejo-token)):
 
-Requires Forgejo >= 15.0 and Kubernetes >= 1.29. Then follow [Getting started](docs/getting-started.md).
+```bash
+kubectl create namespace forgejo-runners
+kubectl -n forgejo-runners create secret generic forgejo-token --from-literal=token=<token>
+
+helm install linux oci://ghcr.io/quotesystemx/forgejo-runner-scale-set \
+  --version X.Y.Z-rc.N --namespace forgejo-runners \
+  --set forgejo.url=https://code.example.com \
+  --set forgejo.scope.kind=Organization,forgejo.scope.owner=my-org \
+  --set 'labels={linux:host}'
+```
+
+Jobs with `runs-on: linux` now run in the cluster. For everyday, big and Docker runners side by side, see [Three sets with Helm](docs/examples.md#three-sets-with-helm).
 
 ## Differences from the original project
 
-This is a fork of [duchaineo1/forgejo-runner-operator](https://github.com/duchaineo1/forgejo-runner-operator) (v0.4.1), developed on its own by QuoteSystemX. It adds:
+This is a fork of [duchaineo1/forgejo-runner-operator](https://github.com/duchaineo1/forgejo-runner-operator) (v0.4.1), developed on its own by QuoteSystemX. Its resources are in the API group `actions.quotesystemx.github.io`, so those of the original have to be created anew. It adds:
 
 - **Cancelled jobs stop.** The pod of a cancelled job is deleted; before, the job ran to its end.
 - **A job survives its runner.** When a runner fails before it starts the job, a new one takes the job after about a minute instead of an hour.
 - **Held jobs don't block others.** A job that waits for its `concurrency` group gives its slot to a job that can run.
 - **Repositories share the slots.** A free slot goes to the repository with the fewest runners.
-- **Image cache.** Docker-in-Docker can pull through a [Docker Hub mirror](docs/container-modes.md#image-cache).
+- **Warm runners come first.** A new job goes to a ready runner before a new pod is started for it.
+- **Images made for ARC work.** `Host` mode uses GitHub's public runner image by default and adds forgejo-runner to any other; [private images](docs/container-modes.md#private-images) need only a Secret reference.
+- **A chart for scale sets**, next to the one for the operator.
+- **Safer cache.** By default, steps in `Host` mode can't read the secret of the cache server.
+- **Less memory in big clusters.** The operator keeps only its own objects in memory.
+- **Docker Hub mirror.** Docker-in-Docker can pull through an [image cache](docs/container-modes.md#image-cache) that you run.
 
 ## Contributing
 
