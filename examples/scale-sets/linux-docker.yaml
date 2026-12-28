@@ -1,0 +1,30 @@
+# Jobs that need Docker: services, container and image builds. Each job gets its
+# own Docker daemon in a privileged container.
+labels: ["linux-docker:docker://ghcr.io/catthehacker/ubuntu:act-latest"]
+
+minRunners: 0
+maxRunners: 3
+
+containerMode: DinD
+
+# Jobs run inside the Docker daemon, so it gets most of the resources.
+dind:
+  mtu: 1450 # that of your pod network
+  resources:
+    requests: {cpu: "1", memory: 2Gi}
+    limits: {cpu: "4", memory: 8Gi}
+
+# Let steps use the daemon, for example for docker build. Such a job can break
+# out to the node, so keep this set for code you trust. Without docker commands
+# in steps, remove config: services and container work anyway.
+config: |
+  container:
+    docker_host: automount
+
+template:
+  spec:
+    containers:
+      - name: runner
+        resources:
+          requests: {cpu: 100m, memory: 128Mi}
+          limits: {cpu: 500m, memory: 512Mi}

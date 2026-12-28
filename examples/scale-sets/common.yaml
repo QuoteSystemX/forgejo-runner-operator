@@ -1,0 +1,12 @@
+# What the three sets share.
+forgejo:
+  url: https://code.example.com
+  scope:
+    kind: Organization
+    owner: my-org
+  tokenSecretRef:
+    name: forgejo-token
+
+# Only for private images: a Secret of type kubernetes.io/dockerconfigjson.
+# imagePullSecretRef:
+#   name: registry-login

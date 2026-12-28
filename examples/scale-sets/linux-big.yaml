@@ -1,0 +1,16 @@
+# Heavy builds and tests: the same as linux, with more CPU and memory.
+labels: ["linux-big:host"]
+
+minRunners: 0
+maxRunners: 3
+
+cache:
+  size: 20Gi
+
+template:
+  spec:
+    containers:
+      - name: runner
+        resources:
+          requests: {cpu: "4", memory: 8Gi}
+          limits: {cpu: "6", memory: 12Gi}
