@@ -39,11 +39,7 @@ jobs:
           make docker-build IMG=forgejo-runner-operator:v0.1.0
           kind load docker-image forgejo-runner-operator:v0.1.0
 
-      - name: Install Helm
-        run: |
-          curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
-
-      - name: Verify Helm installation
+      - name: Show the Helm version (comes with the runner image)
         run: helm version
 
       - name: Lint Helm Chart
