@@ -89,6 +89,13 @@ jobs:
           helm install my-runners ./dist/scale-set-chart --namespace forgejo-runner-operator-system \
             --set forgejo.url=https://code.example.com --set 'labels={k8s:host}'
 
+      - name: Install the example scale sets
+        run: |
+          for set in linux linux-big linux-docker; do
+            helm install $set ./dist/scale-set-chart --namespace forgejo-runners --create-namespace \
+              -f examples/scale-sets/common.yaml -f examples/scale-sets/$set.yaml
+          done
+
       - name: Check Helm release status
         run: |
           helm status my-release --namespace forgejo-runner-operator-system
