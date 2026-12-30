@@ -35,5 +35,5 @@ jobs:
       - run: |
           docker run --rm --privileged built sh -c '
             cat /proc/self/uid_map
-            ! grep -q "^ *0 *0 " /proc/self/uid_map
+            ! grep -q "^ *0 *0 " /proc/self/uid_map &&
             ! echo x >/proc/sys/kernel/core_pattern'

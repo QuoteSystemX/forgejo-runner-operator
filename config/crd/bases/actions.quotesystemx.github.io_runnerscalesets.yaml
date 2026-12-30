@@ -289,8 +289,8 @@ spec:
                     type: object
                   rootless:
                     description: |-
-                      Rootless runs the pod in its own user namespace and dockerd without a
-                      privileged container: root in the pod is an ordinary user on the node.
+                      Rootless runs the pod in its own user namespace: root in the pod, and
+                      in the privileged dind container, is an ordinary user on the node.
                       Needs Kubernetes 1.33, containerd 2.0 and Linux 6.3 on the nodes.
                       Limits a job sets on its containers (docker run --memory) don't work;
                       those of the pod do.

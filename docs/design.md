@@ -148,7 +148,7 @@ Forgejo fails it once it counts as a zombie task (10 minutes by default).
    `token` in a Secret owned by the EphemeralRunner, and record `runnerId`.
 2. Create the pod: the user's template merged with the operator's `runner`
    container (`one-job --handle --wait`, labels, token from the Secret) and,
-   in DinD mode, a `docker:dind` native sidecar, privileged unless `dind.rootless` is set.
+   in DinD mode, a `docker:dind` native sidecar, in its own user namespace with `dind.rootless`.
    `restartPolicy: Never`. Since the sidecar is native, it stops when the
    runner exits, so the pod completes without `shareProcessNamespace` hacks.
 3. Track the phase from the pod and from Forgejo's runner status
@@ -234,11 +234,12 @@ not connect.
   ARC's public image; an init container copies the static forgejo-runner
   binary into it, so the two images are updated apart.
 - **DinD with `dind.rootless`**: the same sidecar in a pod with
-  `hostUsers: false` and no privileged container. Docker's own rootless image
-  as it is was no alternative: it still needs a privileged container, a node
-  setting on Ubuntu 24.04 (`apparmor_restrict_unprivileged_userns=0`) and a
-  user-space network stack. A privileged container in a user namespace doesn't
-  start dockerd: it sees the node's cgroups, which it may not write.
+  `hostUsers: false`. dockerd runs with `--rootless` because the node's
+  cgroups, which the pod sees, are closed to it. Docker's rootless image as it
+  is was no alternative: it needs a node setting on Ubuntu 24.04
+  (`apparmor_restrict_unprivileged_userns=0`) and a user-space network stack.
+  A sidecar without `privileged` runs jobs too, but gets a read-only `/sys`,
+  so `docker run --privileged` fails, and with it Buildx's usual builder.
 
 ## Security notes
 

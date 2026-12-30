@@ -101,17 +101,15 @@ func TestBuildRunnerPodRootless(t *testing.T) {
 	if !ptr.Equal(pod.Spec.HostUsers, ptr.To(false)) {
 		t.Error("the pod shares the node's user namespace")
 	}
-	for _, c := range append(pod.Spec.InitContainers, pod.Spec.Containers...) {
-		if sc := c.SecurityContext; sc != nil && ptr.Deref(sc.Privileged, false) {
-			t.Errorf("container %s is privileged", c.Name)
-		}
-	}
 	dind := pod.Spec.InitContainers[0]
 	if dind.Image != "docker:29-dind-rootless" {
 		t.Errorf("the default image has no rootlesskit: %s", dind.Image)
 	}
-	if !slices.Contains(dind.Args, "--rootless") {
-		t.Errorf("dind args = %v", dind.Args)
+	if !slices.Contains(dind.Args, "--rootless") || !slices.Contains(dind.Command, rootlessDinDScript) {
+		t.Errorf("dind runs %v %v", dind.Command, dind.Args)
+	}
+	if !ptr.Equal(dind.SecurityContext.RunAsUser, ptr.To[int64](0)) {
+		t.Error("dockerd runs as the image's user, who can't mount")
 	}
 
 	er.Spec.DinD.Image = "registry.example.com/dind:1"

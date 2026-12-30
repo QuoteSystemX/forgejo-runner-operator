@@ -124,7 +124,7 @@ Each runner signs its cache requests with the shared secret and the repository t
 
 That separation holds as long as a job can't read the secret, which depends on the [container mode](container-modes.md):
 
-- `DinD`: steps run in their own container, and the secret stays in the runner's. That doesn't hold for a `name:host` label, whose steps run next to the runner, nor for jobs that get the Docker socket or `container.privileged`: these can break out to the node.
+- `DinD`: steps run in their own container, and the secret stays in the runner's. That doesn't hold for a `name:host` label, whose steps run next to the runner, nor for jobs that get the Docker socket or `container.privileged`: without [`dind.rootless`](container-modes.md#rootless) these can break out to the node.
 - `Host`: steps run next to the runner, but the secret's file is gone before the runner starts, and Linux keeps steps out of the runner's memory. That doesn't hold if the [pod template](#pod-template) runs the runner container as root, as privileged, or with `SYS_PTRACE`.
 
 Up to 0.5.0-rc.4, steps of a `Host` set could read the secret, and runners already waiting at the upgrade still show it to their one job. If such a set may have run code you don't trust, start over with a new secret and an empty cache: remove `cache` from the scale set, wait until its `linux-cache` objects are deleted, and set it again. That replaces idle runners; those with a job miss the cache.

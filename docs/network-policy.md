@@ -56,6 +56,6 @@ To give one scale set more than the others, put the extra rules in a second poli
 - **Nodes and services with public addresses.** The policy counts them as the internet, the Kubernetes API on such a node included. Add their addresses to `except`.
 - **Other sites behind an open address.** A policy knows addresses, not host names. If Forgejo shares its ingress with other sites, jobs reach those too.
 - **Services that act for the job.** A shared BuildKit, for example, runs `RUN` steps in its own pod, under its own policy.
-- **A job that breaks out to the node.** The [Docker sidecar](container-modes.md#dind) is privileged, so a hostile job can leave its pod. Use [`Host`](container-modes.md#host) mode for code you don't trust.
+- **A job that breaks out to the node.** The [Docker sidecar](container-modes.md#dind) is privileged by default, so a hostile job can leave its pod. For code you don't trust use [`rootless`](container-modes.md#rootless) or [`Host`](container-modes.md#host) mode.
 - **The first moment of a pod.** Many networks apply a policy shortly after the pod starts. On k3s that took about a second.
 - **IPv6.** The example opens the internet over IPv4 only. For a dual-stack cluster add `::/0` without your own ranges.

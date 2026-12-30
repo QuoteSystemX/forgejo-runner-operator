@@ -9,7 +9,7 @@ containerMode: DinD
 
 # Jobs run inside the Docker daemon, so it gets most of the resources.
 dind:
-  rootless: true # needs Kubernetes 1.33, containerd 2.0 and Linux 6.3; false is a privileged container
+  rootless: true # needs Kubernetes 1.33, containerd 2.0 and Linux 6.3; false is root on the node
   mtu: 1450 # that of your pod network
   resources:
     requests: {cpu: "1", memory: 2Gi}
