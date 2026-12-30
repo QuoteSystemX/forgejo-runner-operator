@@ -14,6 +14,7 @@ A Kubernetes operator that runs [Forgejo Actions](https://forgejo.org/docs/lates
 - **A fresh pod per job.** Each runner gets its own short-lived registration and is deleted after its job.
 - **With or without Docker.** [`DinD`](docs/container-modes.md#dind) gives every job its own Docker daemon, for `services:`, `container:` and image builds. [`Host`](docs/container-modes.md#host) runs steps right in the pod, without privileged containers, in GitHub's public runner image or [your own](docs/container-modes.md#your-own-image).
 - **Shared cache.** An optional [cache server](docs/runnerscaleset.md#cache) per scale set makes `actions/cache` work across pods.
+- **Jobs kept apart from the cluster.** An example [network policy](docs/network-policy.md) leaves them Forgejo, the cache and the internet.
 - **One repository or all of them.** A set serves a repository, a user, an organization or the whole instance.
 - **Metrics.** [Prometheus metrics](docs/metrics.md), example alerts and a [Grafana dashboard](dashboards/forgejo-runner-operator.json).
 

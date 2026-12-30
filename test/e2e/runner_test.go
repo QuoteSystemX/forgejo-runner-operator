@@ -77,6 +77,17 @@ func runnerSpecs() {
 		post("/orgs", map[string]any{"username": "acme"})
 		post("/orgs/acme/repos", map[string]any{"name": "app", "private": true, "auto_init": true})
 
+		By("closing the network of the runners")
+		policy, err := os.ReadFile("examples/network-policy.yaml")
+		Expect(err).NotTo(HaveOccurred())
+		apply := exec.Command("kubectl", "apply", "-f", "-")
+		apply.Stdin = strings.NewReader(strings.NewReplacer(
+			"namespace: forgejo-runners", "namespace: "+runnersNamespace,
+			"metadata.name: forgejo", "metadata.name: "+runnersNamespace,
+		).Replace(string(policy)))
+		_, err = utils.Run(apply)
+		Expect(err).NotTo(HaveOccurred())
+
 		By("creating the scale sets")
 		kubectl("create", "secret", "generic", "forgejo-token", "--from-literal=token="+token)
 		kubectl("apply", "-f", "test/e2e/testdata/scalesets.yaml")

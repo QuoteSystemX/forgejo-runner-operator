@@ -1,0 +1,56 @@
+# Jobs reach DNS, Forgejo, the cache servers of the scale sets and the internet, and nothing else in the cluster or on
+# the private network around it. Nothing reaches the jobs. Covers every runner pod in the namespace.
+# See docs/network-policy.md for what it cannot stop.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runners
+  namespace: forgejo-runners
+spec:
+  podSelector:
+    matchExpressions:
+      # The operator sets this label on every runner pod.
+      - key: actions.quotesystemx.github.io/ephemeral-runner
+        operator: Exists
+  policyTypes: ["Ingress", "Egress"]
+  egress:
+    # DNS of the cluster.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Forgejo in this cluster. Leave this out when Forgejo runs outside it.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: forgejo
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: forgejo
+    # Cache servers of the scale sets.
+    - to:
+        - podSelector:
+            matchExpressions:
+              - key: actions.quotesystemx.github.io/cache-server
+                operator: Exists
+      ports:
+        - protocol: TCP
+          port: 4000
+    # The internet, without private networks, carrier-grade NAT and the metadata address of clouds.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+              - 169.254.0.0/16
