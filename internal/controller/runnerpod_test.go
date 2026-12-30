@@ -93,6 +93,35 @@ func TestBuildRunnerPodDinD(t *testing.T) {
 	}
 }
 
+func TestBuildRunnerPodRootless(t *testing.T) {
+	er := testRunner()
+	er.Spec.DinD = &actionsv1alpha1.DinDConfig{Image: "docker:29-dind", Rootless: true}
+	pod := buildRunnerPod(er, "uuid-1")
+
+	if !ptr.Equal(pod.Spec.HostUsers, ptr.To(false)) {
+		t.Error("the pod shares the node's user namespace")
+	}
+	dind := pod.Spec.InitContainers[0]
+	if dind.Image != "docker:29-dind-rootless" {
+		t.Errorf("the default image has no rootlesskit: %s", dind.Image)
+	}
+	if !slices.Contains(dind.Args, "--rootless") || !slices.Contains(dind.Command, rootlessDinDScript) {
+		t.Errorf("dind runs %v %v", dind.Command, dind.Args)
+	}
+	if !ptr.Equal(dind.SecurityContext.RunAsUser, ptr.To[int64](0)) {
+		t.Error("dockerd runs as the image's user, who can't mount")
+	}
+
+	er.Spec.DinD.Image = "registry.example.com/dind:1"
+	if got := buildRunnerPod(er, "uuid-1").Spec.InitContainers[0].Image; got != er.Spec.DinD.Image {
+		t.Errorf("image = %s", got)
+	}
+	er.Spec.DinD.Rootless = false
+	if pod := buildRunnerPod(er, "uuid-1"); pod.Spec.HostUsers != nil {
+		t.Error("hostUsers is set without rootless")
+	}
+}
+
 func TestBuildRunnerPodPrivateImage(t *testing.T) {
 	er := testRunner()
 	er.Spec.ImagePullSecretRef = &corev1.LocalObjectReference{Name: "registry"}

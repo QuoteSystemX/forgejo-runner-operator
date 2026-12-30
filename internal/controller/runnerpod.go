@@ -41,7 +41,8 @@ const (
 	// the socket so the runner never needs root.
 	runnerUID = 1000
 
-	defaultDinDImage = "docker:29-dind"
+	defaultDinDImage         = "docker:29-dind"
+	defaultRootlessDinDImage = "docker:29-dind-rootless"
 
 	// defaultJobImage has git, curl, jq and Node.js, and needs no login.
 	defaultJobImage = "ghcr.io/actions/actions-runner:2.339.1"
@@ -192,7 +193,12 @@ func buildRunnerPod(er *actionsv1alpha1.EphemeralRunner, uuid string) *corev1.Po
 		// A native sidecar: it starts (and its startupProbe passes) before
 		// the runner, and is stopped once the runner exits, so the pod
 		// completes when the job does.
-		spec.InitContainers = append(spec.InitContainers, dindContainer(er.Spec.DinD))
+		dind := dindContainer(er.Spec.DinD)
+		if er.Spec.DinD != nil && er.Spec.DinD.Rootless {
+			spec.HostUsers = ptr.To(false)
+			makeRootless(&dind)
+		}
+		spec.InitContainers = append(spec.InitContainers, dind)
 	}
 	return pod
 }
@@ -336,6 +342,38 @@ func dindContainer(cfg *actionsv1alpha1.DinDConfig) corev1.Container {
 		},
 		Resources: cfg.Resources,
 	}
+}
+
+// rootlessDinDScript starts dockerd as root of the pod's user namespace.
+//
+// The pod sees the node's cgroups but may not write them, and only
+// "dockerd --rootless" does without. That mode expects RootlessKit, which has
+// no more work here than to answer dockerd that ports need no forwarding.
+// The XDG variables keep dockerd's usual paths: /run, /etc/docker and
+// /var/lib/docker.
+// Not --net=host: with it "docker version" crashes in dockerd (seen in 29.10.2).
+const rootlessDinDScript = `if grep -q '^ *0 *0 ' /proc/self/uid_map; then
+	echo "this node gave the pod no user namespace, see docs/container-modes.md" >&2
+	exit 1
+fi
+mount --make-rshared /
+export container=docker ROOTLESSKIT_STATE_DIR=/run/rootlesskit
+export XDG_RUNTIME_DIR=/run XDG_CONFIG_HOME=/etc XDG_DATA_HOME=/var/lib
+echo root:1:65535 | tee /etc/subuid >/etc/subgid
+rootlesskit --net=none --state-dir=$ROOTLESSKIT_STATE_DIR sleep infinity &
+until [ -S $ROOTLESSKIT_STATE_DIR/api.sock ]; do kill -0 $!; sleep 0.1; done
+exec docker-init -- "$@"`
+
+// makeRootless adapts the dind container to a pod with hostUsers: false. It
+// stays privileged, but only in that user namespace: without it, /sys is
+// read-only and jobs can't start privileged containers, such as BuildKit.
+func makeRootless(c *corev1.Container) {
+	if c.Image == defaultDinDImage {
+		c.Image = defaultRootlessDinDImage
+	}
+	c.Command = []string{"sh", "-ec", rootlessDinDScript, "sh"}
+	c.Args = append(c.Args, "--rootless")
+	c.SecurityContext.RunAsUser = ptr.To[int64](0)
 }
 
 // runnerConfig is the forgejo-runner config file: the user's, if any.

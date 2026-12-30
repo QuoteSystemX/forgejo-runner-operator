@@ -67,6 +67,8 @@ test: manifests generate fmt vet setup-envtest ## Run tests.
 # - CERT_MANAGER_INSTALL_SKIP=true
 KIND_CLUSTER ?= forgejo-runner-operator-test-e2e
 
+# Kind covers files in its node's /sys and makes it read-only. Then the kernel
+# refuses a /sys to pods with a user namespace, unless the node has a full one too.
 .PHONY: setup-test-e2e
 setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
 	@command -v $(KIND) >/dev/null 2>&1 || { \
@@ -78,7 +80,9 @@ setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
 			echo "Kind cluster '$(KIND_CLUSTER)' already exists. Skipping creation." ;; \
 		*) \
 			echo "Creating Kind cluster '$(KIND_CLUSTER)'..."; \
-			$(KIND) create cluster --name $(KIND_CLUSTER) ;; \
+			$(KIND) create cluster --name $(KIND_CLUSTER) && \
+			$(CONTAINER_TOOL) exec $(KIND_CLUSTER)-control-plane sh -c \
+				'mkdir -p /run/sysfs && mount -t sysfs sysfs /run/sysfs && mount -o remount,rw /run/sysfs' ;; \
 	esac
 
 .PHONY: test-e2e

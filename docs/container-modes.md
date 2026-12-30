@@ -7,7 +7,7 @@ forgejo-runner runs each job step in a container through a Docker API, or direct
 | Label form | `name:docker://image` | `name:host` |
 | Steps run in | a container per job, in a dind sidecar | the runner container itself |
 | `services:` and `container:` in workflows | yes | no |
-| Privileged pod | yes (the dind sidecar) | no |
+| Privileged pod | yes (the dind sidecar), with [`rootless`](#rootless) only inside its own user namespace | no |
 | Tools available to steps | anything in the label's image | only what `jobImage` has |
 
 ## DinD
@@ -18,8 +18,29 @@ How the sidecar is set up:
 
 - **Native sidecar.** It starts before the runner, which waits for the Docker socket to exist, and it is stopped when the runner exits, so the pod completes with the job.
 - **Unix socket only.** dockerd listens on a socket in a shared `emptyDir`. The image's default TCP listener (port 2375, unauthenticated when TLS is off) is never started.
-- **Non-root runner.** The socket is group-owned by the runner's uid (1000), so the runner container runs as non-root without privilege escalation. Only the dind sidecar is privileged.
+- **Non-root runner.** The socket is group-owned by the runner's uid (1000), so the runner container runs as non-root without privilege escalation. Only the dind sidecar is privileged; [`rootless`](#rootless) keeps that inside the pod.
 - **Fresh state per job.** `/var/lib/docker` is an `emptyDir`, so images are pulled again for every job. An [image cache](#image-cache) makes that faster.
+
+### Rootless
+
+A privileged container is root on the node: a job that controls its Docker daemon can break out. With `rootless` the pod gets [its own user namespace](https://kubernetes.io/docs/concepts/workloads/pods/user-namespaces/) (`hostUsers: false`). The sidecar is privileged only inside it: root in dockerd and in job containers is an ordinary user on the node, who can't open its disks or change its settings:
+
+```yaml
+spec:
+  dind:
+    rootless: true
+```
+
+Services, `docker build`, Buildx and the image cache work as before. What differs:
+
+- **Nodes** need Kubernetes 1.33, containerd 2.0, runc 1.2 and Linux 6.3 or newer, but no settings of their own. On other nodes the pod doesn't start: its events or the sidecar's log say why. Nodes of Kind need [a workaround](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/Makefile) (`setup-test-e2e`).
+- **Limits of single containers** (`docker run --memory`, `--cpus`) are ignored. Those in `dind.resources` hold for all of them together.
+- **`docker run --privileged`** works, but gets no more of the node than an ordinary user: no writable cgroups, so kind, k3d and systemd don't start in it, and no devices that only root or a group may open. Emulating other architectures (`docker/setup-qemu-action`) needs Linux 6.7.
+- **Your own `dind.image`** must be based on a `-rootless` tag of `docker`. Its entrypoint isn't run.
+- **The pod template** can't use `hostNetwork`, `hostPID` or `hostIPC`, and its volumes must be on a file system with ID-mapped mounts. ext4, XFS, Btrfs and tmpfs have them, NFS doesn't.
+- **Pod Security**: the namespace must still allow the `privileged` level, because the sidecar's `privileged` is still in the pod's spec.
+
+The kernel is still shared, and the sidecar runs without seccomp and AppArmor filters: a kernel bug can still let a job out. Run code you don't trust on nodes of its own.
 
 ### MTU
 
@@ -129,4 +150,3 @@ The Secret must be of type `kubernetes.io/dockerconfigjson`, which this command 
 ## Not supported (yet)
 
 - **One pod per job container** (ARC's "kubernetes mode"). forgejo-runner has no hook for this. Upstream is discussing a backend plug-in interface.
-- **Rootless dind.** Planned.
