@@ -93,8 +93,9 @@ type SecretKeyRef struct {
 type ContainerMode string
 
 const (
-	// ContainerModeDinD adds a privileged docker:dind native sidecar; job
-	// containers run in it. Works with every workflow, needs privileged pods.
+	// ContainerModeDinD adds a docker:dind native sidecar; job
+	// containers run in it. Works with every workflow, needs privileged pods
+	// or, with dind.rootless, user namespaces.
 	ContainerModeDinD ContainerMode = "DinD"
 	// ContainerModeHost runs job steps directly in the runner container
 	// (labels with the "host" scheme). No privileges; the runner image must
@@ -104,10 +105,19 @@ const (
 
 // DinDConfig tunes the docker:dind sidecar.
 type DinDConfig struct {
-	// Image of the dind sidecar.
+	// Image of the dind sidecar. The default becomes docker:29-dind-rootless
+	// with rootless on; base your own image on it then.
 	// +kubebuilder:default="docker:29-dind"
 	// +optional
 	Image string `json:"image,omitempty"`
+
+	// Rootless runs the pod in its own user namespace: root in the pod, and
+	// in the privileged dind container, is an ordinary user on the node.
+	// Needs Kubernetes 1.33, containerd 2.0 and Linux 6.3 on the nodes.
+	// Limits a job sets on its containers (docker run --memory) don't work;
+	// those of the pod do.
+	// +optional
+	Rootless bool `json:"rootless,omitempty"`
 
 	// MTU for dockerd's bridges. Set it to the pod network's MTU when that is
 	// lower than 1500 (VXLAN overlays usually are), or large downloads in job

@@ -22,7 +22,7 @@ It is inspired by GitHub's [actions-runner-controller](https://github.com/action
 
 - Forgejo **15.0** or newer (ephemeral registration and the `runners/jobs` API)
 - forgejo-runner **12.8** or newer (`one-job --handle`); the default image is 13.3.0
-- Kubernetes **1.29** or newer (native sidecars, used for the dind container)
+- Kubernetes **1.29** or newer (native sidecars, used for the dind container); **1.33** for [rootless Docker](container-modes.md#rootless)
 
 ## Where to go next
 

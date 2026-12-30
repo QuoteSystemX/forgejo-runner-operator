@@ -112,7 +112,9 @@ spec:
                 properties:
                   image:
                     default: docker:29-dind
-                    description: Image of the dind sidecar.
+                    description: |-
+                      Image of the dind sidecar. The default becomes docker:29-dind-rootless
+                      with rootless on; base your own image on it then.
                     type: string
                   mtu:
                     description: |-
@@ -189,6 +191,14 @@ spec:
                           More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                         type: object
                     type: object
+                  rootless:
+                    description: |-
+                      Rootless runs the pod in its own user namespace: root in the pod, and
+                      in the privileged dind container, is an ordinary user on the node.
+                      Needs Kubernetes 1.33, containerd 2.0 and Linux 6.3 on the nodes.
+                      Limits a job sets on its containers (docker run --memory) don't work;
+                      those of the pod do.
+                    type: boolean
                 type: object
               forgejo:
                 description: Forgejo connection and registration scope.

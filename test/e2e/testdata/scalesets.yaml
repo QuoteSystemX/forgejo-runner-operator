@@ -34,3 +34,24 @@ spec:
   labels: ["docker:docker://alpine:3"]
   minRunners: 1
   maxRunners: 2
+---
+apiVersion: actions.quotesystemx.github.io/v1alpha1
+kind: RunnerScaleSet
+metadata:
+  name: rootless
+  namespace: e2e-runners
+spec:
+  forgejo:
+    url: http://forgejo.e2e-runners:3000
+    scope:
+      kind: Organization
+      owner: acme
+    tokenSecretRef:
+      name: forgejo-token
+  labels: ["rootless:docker://docker:29-cli"]
+  maxRunners: 1
+  dind:
+    rootless: true
+  config: |
+    container:
+      docker_host: automount

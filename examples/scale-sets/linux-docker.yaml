@@ -1,5 +1,5 @@
 # Jobs that need Docker: services, container and image builds. Each job gets its
-# own Docker daemon in a privileged container.
+# own Docker daemon, without root on the node.
 labels: ["linux-docker:docker://ghcr.io/catthehacker/ubuntu:act-latest"]
 
 minRunners: 0
@@ -9,14 +9,15 @@ containerMode: DinD
 
 # Jobs run inside the Docker daemon, so it gets most of the resources.
 dind:
+  rootless: true # needs Kubernetes 1.33, containerd 2.0 and Linux 6.3; false is root on the node
   mtu: 1450 # that of your pod network
   resources:
     requests: {cpu: "1", memory: 2Gi}
     limits: {cpu: "4", memory: 8Gi}
 
-# Let steps use the daemon, for example for docker build. Such a job can break
-# out to the node, so keep this set for code you trust. Without docker commands
-# in steps, remove config: services and container work anyway.
+# Let steps use the daemon, for example for docker build. Without rootless such a
+# job can break out to the node. Without docker commands in steps, remove config:
+# services and container work anyway.
 config: |
   container:
     docker_host: automount
