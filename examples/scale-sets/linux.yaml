@@ -1,8 +1,7 @@
 # Everyday checks: steps run in GitHub's public runner image, without Docker.
 labels: ["linux:host"]
 
-# One idle runner starts jobs at once and keeps Forgejo from marking workflows
-# for this label with "No matching online runner with label".
+# One idle runner starts jobs at once, without waiting for a pod.
 minRunners: 1
 maxRunners: 10
 

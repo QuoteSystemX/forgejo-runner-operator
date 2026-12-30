@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -147,6 +149,34 @@ func TestNewClientRejectsBadURL(t *testing.T) {
 		if _, err := NewClient(u, "t", nil); err == nil {
 			t.Errorf("NewClient(%q) succeeded", u)
 		}
+	}
+}
+
+func TestDeclareRunner(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/actions/runner.v1.RunnerService/Declare" {
+			t.Errorf("request = %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("x-runner-uuid") != "u" || r.Header.Get("Authorization") != "" {
+			t.Errorf("headers = %v", r.Header)
+		}
+		if r.Header.Get("x-runner-token") != "t" {
+			http.Error(w, `{"code":"unauthenticated"}`, http.StatusUnauthorized)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		if got, want := strings.TrimSpace(string(body)), `{"labels":["linux","big"],"version":"v"}`; got != want {
+			t.Errorf("body = %s, want %s", got, want)
+		}
+		_, _ = w.Write([]byte("{}"))
+	})
+	labels := []string{"linux", "big"}
+	if err := c.DeclareRunner(context.Background(), &Registration{UUID: "u", Token: "t"}, "v", labels); err != nil {
+		t.Fatal(err)
+	}
+	err := c.DeclareRunner(context.Background(), &Registration{UUID: "u", Token: "wrong"}, "v", labels)
+	if !IsUnauthorized(err) {
+		t.Fatalf("err = %v, want a 401", err)
 	}
 }
 

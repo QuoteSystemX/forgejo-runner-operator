@@ -83,7 +83,7 @@ Both histograms are only as fine as the polling: a runner created for a job is c
 
 | Metric | Type | Meaning |
 |---|---|---|
-| `forgejo_runner_operator_forgejo_requests_total` | counter | Forgejo API calls, by `operation` (`list_jobs`, `register_runner`, `get_runner`, `list_runners`, `delete_runner`) and `code` (the HTTP status, or `error` when no answer came). |
+| `forgejo_runner_operator_forgejo_requests_total` | counter | Forgejo API calls, by `operation` (`list_jobs`, `register_runner`, `get_runner`, `list_runners`, `delete_runner`, `declare_runner`) and `code` (the HTTP status, or `error` when no answer came). |
 | `forgejo_runner_operator_forgejo_request_duration_seconds` | histogram | API call latency, by `operation`. |
 
 ## Example alerts

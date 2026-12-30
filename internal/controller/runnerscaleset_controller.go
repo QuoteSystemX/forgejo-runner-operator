@@ -71,7 +71,8 @@ type RunnerScaleSetReconciler struct {
 	sweepMu   sync.Mutex
 	lastSweep map[types.UID]time.Time
 
-	jobs jobTracker
+	jobs     jobTracker
+	presence presenceTracker
 }
 
 // +kubebuilder:rbac:groups=actions.quotesystemx.github.io,resources=runnerscalesets,verbs=get;list;watch;create;update;patch;delete
@@ -91,9 +92,9 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	var rss actionsv1alpha1.RunnerScaleSet
 	if err := r.Get(ctx, req.NamespacedName, &rss); err != nil {
 		if apierrors.IsNotFound(err) {
-			r.forget(req.NamespacedName)
+			return r.forget(ctx, req.NamespacedName), nil
 		}
-		return ctrl.Result{}, client.IgnoreNotFound(err)
+		return ctrl.Result{}, err
 	}
 	// Status is written with a merge patch: this controller is its only
 	// writer, and EphemeralRunner events requeue the scale set often, so an
@@ -102,8 +103,7 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	if !rss.DeletionTimestamp.IsZero() {
 		// EphemeralRunners are owned by the scale set: garbage collection
 		// deletes them, and their finalizers deregister the runners.
-		r.forget(req.NamespacedName)
-		return ctrl.Result{}, nil
+		return r.forget(ctx, req.NamespacedName), nil
 	}
 	poll := rss.Spec.PollInterval.Duration
 	if poll <= 0 {
@@ -187,10 +187,12 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 			}
 		}
 	}
+	// Before the sweep, which deletes the entry of an earlier operator process.
+	presenceID := r.presence.keepOnline(ctx, fc, &rss, names, now)
 	// Before runners are created: one that registers during the sweep is not in
 	// the list the sweep goes by.
 	if r.sweepDue(rss.UID, now) {
-		if err := r.sweepOrphans(ctx, fc, scope, &rss, runners); err != nil {
+		if err := r.sweepOrphans(ctx, fc, scope, &rss, runners, presenceID); err != nil {
 			log.Error(err, "sweeping orphaned runner registrations")
 		}
 	}
@@ -352,10 +354,11 @@ func (r *RunnerScaleSetReconciler) listRunners(
 // EphemeralRunner knows about, e.g. after a crash between registering and
 // recording the runner. Runners are named after their EphemeralRunner, and
 // the EphemeralRunner exists before its runner is registered, so a runner
-// whose name matches a live EphemeralRunner is never an orphan.
+// whose name matches a live EphemeralRunner is never an orphan. Nor is
+// presenceID, the entry that keeps the set's labels online.
 func (r *RunnerScaleSetReconciler) sweepOrphans(
 	ctx context.Context, fc *forgejo.Client, scope forgejo.Scope,
-	rss *actionsv1alpha1.RunnerScaleSet, runners []*actionsv1alpha1.EphemeralRunner,
+	rss *actionsv1alpha1.RunnerScaleSet, runners []*actionsv1alpha1.EphemeralRunner, presenceID int64,
 ) error {
 	known := map[string]bool{}
 	for _, er := range runners {
@@ -365,9 +368,9 @@ func (r *RunnerScaleSetReconciler) sweepOrphans(
 	if err != nil {
 		return err
 	}
-	marker := ManagedByPrefix + rss.Namespace + "/" + rss.Name
+	marker := runnerDescription(rss.Namespace, rss.Name)
 	for _, rn := range registered {
-		if rn.Description != marker || known[rn.Name] {
+		if rn.Description != marker || known[rn.Name] || rn.ID == presenceID {
 			continue
 		}
 		logf.FromContext(ctx).Info("deleting orphaned runner registration", "runnerId", rn.ID, "name", rn.Name)
@@ -437,10 +440,16 @@ func (r *RunnerScaleSetReconciler) forgejoClient(
 	return factory(ctx, r.Client, namespace, cfg)
 }
 
-// forget drops what is kept in memory about a deleted scale set.
-func (r *RunnerScaleSetReconciler) forget(key types.NamespacedName) {
+// forget drops what is kept in memory about a deleted scale set, and the
+// registration that kept its labels online.
+func (r *RunnerScaleSetReconciler) forget(ctx context.Context, key types.NamespacedName) ctrl.Result {
 	r.jobs.forget(key)
 	forgetScaleSetMetrics(key)
+	if err := r.presence.forget(ctx, key); err != nil {
+		logf.FromContext(ctx).Info("the deleted scale set's online entry is still in Forgejo, will retry", "cause", err.Error())
+		return ctrl.Result{RequeueAfter: time.Minute}
+	}
+	return ctrl.Result{}
 }
 
 func (r *RunnerScaleSetReconciler) now() time.Time {

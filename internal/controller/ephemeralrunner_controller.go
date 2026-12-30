@@ -221,6 +221,11 @@ func (r *EphemeralRunnerReconciler) checkLeftovers(ctx context.Context, er *acti
 	return nil
 }
 
+// runnerDescription marks a runner in Forgejo as registered for a scale set.
+func runnerDescription(namespace, scaleSet string) string {
+	return ManagedByPrefix + namespace + "/" + scaleSet
+}
+
 // ensureRegistration registers the runner once and returns its uuid. The
 // credentials Secret is written before the status, and status is rebuilt
 // from it, so a crash in between does not register a second runner.
@@ -251,7 +256,7 @@ func (r *EphemeralRunnerReconciler) ensureRegistration(
 		return "", err
 	}
 
-	description := ManagedByPrefix + er.Namespace + "/" + er.Spec.ScaleSetName
+	description := runnerDescription(er.Namespace, er.Spec.ScaleSetName)
 	reg, err := fc.RegisterRunner(ctx, scope, er.Name, description, true)
 	if err != nil {
 		return "", err

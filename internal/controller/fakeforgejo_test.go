@@ -26,10 +26,16 @@ type fakeForgejo struct {
 	// forbid makes every request answer 403, like a token that doesn't own the scope.
 	forbid   bool
 	notFound bool
+	// declared are the labels the runners reported, by runner ID. declares
+	// counts the reports.
+	declared map[int64][]string
+	declares int
+	// declareCode, if set, is the answer to every report.
+	declareCode int
 }
 
 func newFakeForgejo() *fakeForgejo {
-	f := &fakeForgejo{runners: map[int64]*forgejo.Runner{}}
+	f := &fakeForgejo{runners: map[int64]*forgejo.Runner{}, declared: map[int64][]string{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	return f
 }
@@ -39,6 +45,10 @@ const fakeRunnersPath = "/api/v1/admin/actions/runners"
 func (f *fakeForgejo) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if r.URL.Path == "/api/actions/runner.v1.RunnerService/Declare" {
+		f.serveDeclare(w, r)
+		return
+	}
 	if r.Header.Get("Authorization") != "token test-token" {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -105,6 +115,29 @@ func (f *fakeForgejo) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// serveDeclare is the runner API: the runner's own credentials, no API token.
+func (f *fakeForgejo) serveDeclare(w http.ResponseWriter, r *http.Request) {
+	if f.declareCode != 0 {
+		http.Error(w, "refused", f.declareCode)
+		return
+	}
+	for id, rn := range f.runners {
+		if rn.UUID == "" || rn.UUID != r.Header.Get("x-runner-uuid") ||
+			r.Header.Get("x-runner-token") != fmt.Sprintf("token-%d", id) {
+			continue
+		}
+		var body struct {
+			Labels []string `json:"labels"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.declared[id] = body.Labels
+		f.declares++
+		writeJSON(w, http.StatusOK, struct{}{})
+		return
+	}
+	http.Error(w, `{"code":"unauthenticated","message":"unregistered runner"}`, http.StatusUnauthorized)
+}
+
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
@@ -119,6 +152,31 @@ func (f *fakeForgejo) runner(id int64) (forgejo.Runner, bool) {
 		return forgejo.Runner{}, false
 	}
 	return *rn, true
+}
+
+// permanent returns the IDs and declared labels of the non-ephemeral runners.
+func (f *fakeForgejo) permanent() map[int64][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[int64][]string{}
+	for id, rn := range f.runners {
+		if !rn.Ephemeral {
+			out[id] = f.declared[id]
+		}
+	}
+	return out
+}
+
+func (f *fakeForgejo) setDeclareCode(code int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.declareCode = code
+}
+
+func (f *fakeForgejo) declareCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.declares
 }
 
 func (f *fakeForgejo) setRunnerStatus(id int64, status string) {
