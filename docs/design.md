@@ -243,7 +243,7 @@ not connect.
 - The Forgejo token (PAT) is read by the controller only. It never goes into
   runner pods.
 - Runner pods get `automountServiceAccountToken: false`.
-- Planned: a default-deny ingress NetworkPolicy for runner pods. Nothing needs to reach into them.
+- The network of runner pods is limited by the user, not the operator: see [Network isolation](network-policy.md).
 
 ## Open questions
 

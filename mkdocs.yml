@@ -36,6 +36,7 @@ nav:
       - RunnerScaleSet: runnerscaleset.md
       - EphemeralRunner: ephemeralrunner.md
   - Container modes: container-modes.md
+  - Network isolation: network-policy.md
   - Metrics: metrics.md
   - Examples: examples.md
   - Design: design.md

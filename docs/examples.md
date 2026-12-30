@@ -6,6 +6,7 @@ See the [`examples/`](https://github.com/QuoteSystemX/forgejo-runner-operator/tr
 - [`organization.yaml`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/examples/organization.yaml): runners for a whole organization, with one warm runner
 - [`host-mode.yaml`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/examples/host-mode.yaml): no Docker and no privileged containers
 - [`full.yaml`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/examples/full.yaml): every option, including a private CA, MTU, runner config and scheduling
+- [`network-policy.yaml`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/examples/network-policy.yaml): keeps jobs away from the rest of the cluster, see [Network isolation](network-policy.md)
 - [`workflow.yaml`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/examples/workflow.yaml): a workflow that runs on `basic.yaml`
 
 Apply an example:

@@ -27,7 +27,7 @@ metadata:
   namespace: e2e-runners
 spec:
   selector:
-    app: forgejo
+    app.kubernetes.io/name: forgejo
   ports:
     - port: 3000
 ---
@@ -37,7 +37,7 @@ metadata:
   name: forgejo
   namespace: e2e-runners
   labels:
-    app: forgejo
+    app.kubernetes.io/name: forgejo
 spec:
   securityContext:
     runAsUser: 1000
