@@ -27,7 +27,7 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Forgejo in this cluster. Leave this out when Forgejo is on the internet.
+    # Forgejo in this cluster. Leave this out when Forgejo runs outside it.
     - to:
         - namespaceSelector:
             matchLabels:

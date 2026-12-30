@@ -8,7 +8,7 @@ kubectl apply -f examples/network-policy.yaml
 
 It covers every runner pod in its namespace, of all scale sets, and the containers that Docker starts inside them. Runners get to:
 
-- the DNS of the cluster
+- the DNS of the cluster (change this rule if yours is not CoreDNS in `kube-system`, or if you use NodeLocal DNSCache)
 - Forgejo
 - the [cache servers](runnerscaleset.md#cache) of the scale sets
 - the internet
@@ -36,7 +36,7 @@ Add a rule for the pods behind it. `port` is the port of the pod, not of the Ser
           port: 9000
 ```
 
-A machine outside the cluster but on a private network, such as Forgejo or a registry behind a load balancer, needs its address:
+A machine outside the cluster but on a private network, such as a registry, needs its address:
 
 ```yaml
     - to:
@@ -46,6 +46,8 @@ A machine outside the cluster but on a private network, such as Forgejo or a reg
         - protocol: TCP
           port: 443
 ```
+
+The address of a load balancer of this same cluster does not work here: it is replaced by that of a pod before the policy is checked. Allow the pods behind it, usually those of the ingress controller. That goes for Forgejo too, when its URL leads to such an address.
 
 To give one scale set more than the others, put the extra rules in a second policy that selects `actions.quotesystemx.github.io/scale-set: <name>`. Policies add up.
 

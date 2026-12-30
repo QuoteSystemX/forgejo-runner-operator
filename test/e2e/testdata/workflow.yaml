@@ -8,12 +8,10 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' "${ACTIONS_CACHE_URL}_apis/artifactcache/cache?keys=k&version=v")
           echo "the cache answers $code"
           test "$code" = 204
-      # The network policy. 7 and 28: refused and timed out, so not a name that didn't resolve.
+      # The network policy.
       - run: |
-          code=0
-          curl -sk -m 5 -o /dev/null https://kubernetes.default.svc.cluster.local || code=$?
-          echo "curl to the Kubernetes API exits with $code"
-          test "$code" = 7 || test "$code" = 28
+          getent hosts kubernetes.default.svc.cluster.local
+          ! curl -sk -m 5 -o /dev/null https://kubernetes.default.svc.cluster.local
       # The operator changes hands while this job runs.
       - run: sleep 30
   docker:
