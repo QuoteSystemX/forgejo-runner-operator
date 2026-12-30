@@ -187,6 +187,14 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 			}
 		}
 	}
+	// Before runners are created: one that registers during the sweep is not in
+	// the list the sweep goes by.
+	if r.sweepDue(rss.UID, now) {
+		if err := r.sweepOrphans(ctx, fc, scope, &rss, runners); err != nil {
+			log.Error(err, "sweeping orphaned runner registrations")
+		}
+	}
+
 	for _, j := range plan.BindJobs {
 		if err := r.createRunner(ctx, &rss, boundRunnerName(rss.Name, j.Handle), hash, j.Handle, j.ID,
 			times[j.Handle].firstSeen); err != nil {
@@ -196,12 +204,6 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	for _, name := range idleRunnerNames(rss.Name, runners, plan.NewIdle) {
 		if err := r.createRunner(ctx, &rss, name, hash, "", 0, time.Time{}); err != nil {
 			return ctrl.Result{}, err
-		}
-	}
-
-	if r.sweepDue(rss.UID, now) {
-		if err := r.sweepOrphans(ctx, fc, scope, &rss, runners); err != nil {
-			log.Error(err, "sweeping orphaned runner registrations")
 		}
 	}
 
