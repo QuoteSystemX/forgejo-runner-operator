@@ -1,5 +1,7 @@
 # [MANAGER]: Manager Deployment Configurations
 controllerManager:
+  # One replica works, the others wait to take over. With two or more they are
+  # spread over nodes where possible, and a PodDisruptionBudget is added.
   replicas: 1
   # Optional: image pull secrets for private registries.
   # Example:

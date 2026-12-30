@@ -20,6 +20,9 @@ import (
 
 const runnersNamespace = "e2e-runners"
 
+// leaderElectionID is LeaderElectionID in cmd/main.go.
+const leaderElectionID = "10636bfe.quotesystemx.github.io"
+
 // runnerSpecs runs a workflow on a real Forgejo. It needs the deployed manager.
 func runnerSpecs() {
 	tryKubectl := func(args ...string) (string, error) {
@@ -79,12 +82,35 @@ func runnerSpecs() {
 		kubectl("apply", "-f", "test/e2e/testdata/scalesets.yaml")
 		kubectl("wait", "--for=condition=Ready", "runnerscalesets", "--all", "--timeout=2m")
 
+		By("adding a second replica of the manager")
+		manager := func(args ...string) string {
+			out, err := utils.Run(exec.Command("kubectl", append([]string{"-n", namespace}, args...)...))
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			return out
+		}
+		manager("scale", "deployment", "-l", "control-plane=controller-manager", "--replicas=2")
+		manager("rollout", "status", "deployment", "-l", "control-plane=controller-manager", "--timeout=2m")
+		leader := func() string {
+			holder := manager("get", "lease", leaderElectionID, "-o", "jsonpath={.spec.holderIdentity}")
+			pod, _, _ := strings.Cut(holder, "_")
+			return pod
+		}
+		stopped := leader()
+
 		By("pushing a workflow")
 		workflow, err := os.ReadFile("test/e2e/testdata/workflow.yaml")
 		Expect(err).NotTo(HaveOccurred())
 		post("/repos/acme/app/contents/.forgejo/workflows/e2e.yaml", map[string]any{
 			"message": "add a workflow", "content": base64.StdEncoding.EncodeToString(workflow),
 		})
+
+		By("stopping the active replica while a job runs")
+		Eventually(func() string {
+			return kubectl("get", "ephemeralrunners", "-o", "jsonpath={.items[?(@.spec.scaleSetName=='host')].status.phase}")
+		}, 3*time.Minute, time.Second).Should(ContainSubstring("Running"))
+		manager("delete", "pod", stopped, "--wait=false")
+		// Less than the 15 seconds after which the lease would run out by itself.
+		Eventually(leader, 10*time.Second).ShouldNot(Or(BeEmpty(), Equal(stopped)))
 
 		By("waiting for its jobs")
 		Eventually(func(g Gomega) {

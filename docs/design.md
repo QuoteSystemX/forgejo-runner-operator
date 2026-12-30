@@ -159,6 +159,14 @@ Forgejo fails it once it counts as a zombie task (10 minutes by default).
    runners (Failed ones after an hour). A finalizer `DELETE`s the Forgejo registration in case the runner
    never ran a job (Forgejo only removes ephemeral runners that did).
 
+### Replicas
+
+One replica at a time does the work, elected through a Lease; the others
+wait. Nothing is handed over: runner names, registrations and
+phases are in the cluster, and a new leader starts as after a restart. The leader
+gives up the Lease when it is stopped, so a planned takeover takes about 2
+seconds. After a crash the Lease has to run out first (15 seconds).
+
 ### Memory
 
 The manager's cache holds only objects with the scale-set label, so memory

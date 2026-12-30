@@ -11,6 +11,12 @@ This fork has no stable release yet. A trial version has to be named: add `--ver
 
 This installs the CRDs and the controller. Chart values are documented in [`dist/chart/values.yaml`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dist/chart/values.yaml).
 
+### Two replicas
+
+While the only replica restarts or its node is down, new jobs wait. Running jobs go on. With `--set controllerManager.replicas=2` a second replica stands by and takes over: within about 2 seconds after a planned stop (an upgrade, a node drain), within about 20 seconds after a crash.
+
+If you scrape the metrics without the ServiceMonitor, see [Scraping](metrics.md#scraping) first.
+
 ## Create a Forgejo token
 
 The operator registers and deletes runners through the Forgejo API. Forgejo only lets the **owner** of a scope manage its runners: collaborators get `403 user should be the owner of the repo`, even with admin rights. Create the access token (**Settings → Applications → Access tokens**) as that owner:
