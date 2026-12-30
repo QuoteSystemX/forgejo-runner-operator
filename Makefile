@@ -80,6 +80,9 @@ setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
 			echo "Creating Kind cluster '$(KIND_CLUSTER)'..."; \
 			$(KIND) create cluster --name $(KIND_CLUSTER) ;; \
 	esac
+	@# Kind covers files in its node's /sys, and then the kernel refuses a /sys to
+	@# pods with a user namespace. A second, uncovered sysfs on the node allows it.
+	@docker exec $(KIND_CLUSTER)-control-plane sh -c 'mkdir -p /run/sysfs && mount -t sysfs sysfs /run/sysfs'
 
 .PHONY: test-e2e
 test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expected an isolated environment using Kind.

@@ -33,7 +33,7 @@ spec:
 
 Services, `docker build`, Buildx and the image cache work as before. What differs:
 
-- **Nodes** need Kubernetes 1.33, containerd 2.0, runc 1.2 and Linux 6.3 or newer, but no settings of their own. On other nodes the pod doesn't start: its events or the sidecar's log say why.
+- **Nodes** need Kubernetes 1.33, containerd 2.0, runc 1.2 and Linux 6.3 or newer, but no settings of their own. On other nodes the pod doesn't start: its events or the sidecar's log say why. Nodes of Kind need [a workaround](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/Makefile) (`setup-test-e2e`).
 - **Limits of single containers** (`docker run --memory`, `--cpus`) are ignored. Those in `dind.resources` hold for all of them together.
 - **`docker run --privileged`** works, but gets no more of the node than an ordinary user: no writable cgroups, so kind, k3d and systemd don't start in it, and no devices that only root or a group may open. Emulating other architectures (`docker/setup-qemu-action`) needs Linux 6.7.
 - **Your own `dind.image`** must be based on a `-rootless` tag of `docker`. Its entrypoint isn't run.
