@@ -32,7 +32,8 @@ spec:
   runnerImage: code.forgejo.org/forgejo/runner:13.3.0
   containerMode: DinD
   dind:
-    image: docker:29-dind
+    image: docker:29-dind-rootless
+    rootless: true                  # no privileged container; Kubernetes 1.33, Linux 6.3
     mtu: 1450                       # flannel VXLAN
     resources:
       requests: { cpu: 250m, memory: 512Mi }

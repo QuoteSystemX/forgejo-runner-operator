@@ -21,3 +21,19 @@ jobs:
       - run: |
           getent hosts kubernetes.default.svc.cluster.local
           ! nc -z -w 5 kubernetes.default.svc.cluster.local 443
+  rootless:
+    runs-on: rootless
+    services:
+      web:
+        image: nginx:alpine
+    steps:
+      - run: wget -q -O /dev/null http://web
+      - run: |
+          printf 'FROM alpine:3\nRUN adduser -D ci && echo built >/result\n' | docker build -t built -
+          docker run --rm built cat /result
+      # Root in a container is not root on the node, not even a privileged one.
+      - run: |
+          docker run --rm --privileged built sh -c '
+            cat /proc/self/uid_map
+            ! grep -q "^ *0 *0 " /proc/self/uid_map
+            ! echo x >/proc/sys/kernel/core_pattern'

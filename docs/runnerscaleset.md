@@ -62,7 +62,8 @@ The name of a `RunnerScaleSet` can be at most 46 characters long: runner names a
 | `jobImage` | `ghcr.io/actions/actions-runner:2.339.1` | Image that steps run in, `Host` mode only. See [Container modes](container-modes.md#host). |
 | `imagePullSecretRef.name` | | Secret with the login for private images. See [Private images](container-modes.md#private-images). |
 | `containerMode` | `DinD` | `DinD` or `Host`. See [Container modes](container-modes.md). |
-| `dind.image` | `docker:29-dind` | dind sidecar image |
+| `dind.image` | `docker:29-dind` | dind sidecar image; with `rootless` the default is `docker:29-dind-rootless` |
+| `dind.rootless` | `false` | Run Docker without root on the node. See [Rootless](container-modes.md#rootless). |
 | `dind.mtu` | | MTU of dockerd's bridges; set it to your pod network's MTU when it is below 1500 |
 | `dind.registryMirrors` | | URLs of pull-through caches for Docker Hub images. See [Image cache](container-modes.md#image-cache). |
 | `dind.resources` | | Resources of the dind sidecar |

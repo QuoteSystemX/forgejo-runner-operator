@@ -41,7 +41,10 @@ const (
 	// the socket so the runner never needs root.
 	runnerUID = 1000
 
-	defaultDinDImage = "docker:29-dind"
+	defaultDinDImage         = "docker:29-dind"
+	defaultRootlessDinDImage = "docker:29-dind-rootless"
+
+	allCapabilities corev1.Capability = "ALL"
 
 	// defaultJobImage has git, curl, jq and Node.js, and needs no login.
 	defaultJobImage = "ghcr.io/actions/actions-runner:2.339.1"
@@ -192,7 +195,12 @@ func buildRunnerPod(er *actionsv1alpha1.EphemeralRunner, uuid string) *corev1.Po
 		// A native sidecar: it starts (and its startupProbe passes) before
 		// the runner, and is stopped once the runner exits, so the pod
 		// completes when the job does.
-		spec.InitContainers = append(spec.InitContainers, dindContainer(er.Spec.DinD))
+		dind := dindContainer(er.Spec.DinD)
+		if er.Spec.DinD != nil && er.Spec.DinD.Rootless {
+			spec.HostUsers = ptr.To(false)
+			makeRootless(&dind)
+		}
+		spec.InitContainers = append(spec.InitContainers, dind)
 	}
 	return pod
 }
@@ -286,7 +294,7 @@ func restrictedContext(uid int64) *corev1.SecurityContext {
 		RunAsNonRoot:             ptr.To(true),
 		RunAsUser:                ptr.To(uid),
 		AllowPrivilegeEscalation: ptr.To(false),
-		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{allCapabilities}},
 		SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 	}
 }
@@ -335,6 +343,40 @@ func dindContainer(cfg *actionsv1alpha1.DinDConfig) corev1.Container {
 			{Name: dindStorageVolume, MountPath: "/var/lib/docker"},
 		},
 		Resources: cfg.Resources,
+	}
+}
+
+// rootlessDinDScript starts dockerd as root of the pod's user namespace.
+//
+// The pod's cgroups are read-only without a privileged container, and only
+// "dockerd --rootless" does without them. That mode expects RootlessKit, which
+// has no more work here than to answer dockerd that ports need no forwarding.
+const rootlessDinDScript = `if grep -q '^ *0 *0 ' /proc/self/uid_map; then
+	echo "this node gave the pod no user namespace, see docs/container-modes.md" >&2
+	exit 1
+fi
+mount -o bind,remount,rw /sys
+mount --make-rshared /
+export container=docker XDG_RUNTIME_DIR=/run ROOTLESSKIT_STATE_DIR=/run/rootlesskit
+echo root:1:65535 | tee -a /etc/subuid >>/etc/subgid
+rootlesskit --net=host --state-dir=$ROOTLESSKIT_STATE_DIR sleep infinity &
+until [ -S $ROOTLESSKIT_STATE_DIR/api.sock ]; do sleep 0.1; done
+exec docker-init -- "$@"`
+
+// makeRootless turns the privileged dind container into one for a pod with
+// hostUsers: false. Its capabilities count in the pod's user namespace only.
+func makeRootless(c *corev1.Container) {
+	if c.Image == defaultDinDImage {
+		c.Image = defaultRootlessDinDImage
+	}
+	c.Command = []string{"sh", "-ec", rootlessDinDScript, "sh"}
+	c.Args = append(c.Args, "--rootless", "--data-root=/var/lib/docker")
+	c.SecurityContext = &corev1.SecurityContext{
+		RunAsUser:       ptr.To[int64](0),
+		Capabilities:    &corev1.Capabilities{Add: []corev1.Capability{allCapabilities}},
+		ProcMount:       ptr.To(corev1.UnmaskedProcMount),
+		SeccompProfile:  &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined},
+		AppArmorProfile: &corev1.AppArmorProfile{Type: corev1.AppArmorProfileTypeUnconfined},
 	}
 }
 

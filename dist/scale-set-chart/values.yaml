@@ -22,7 +22,8 @@ minRunners: 0
 maxRunners: 10
 
 # Host: steps run in jobImage, without Docker. DinD: every job gets its own
-# Docker daemon in a privileged container and runs in the image its label names,
+# Docker daemon (privileged unless dind.rootless is set) and runs in the image its
+# label names,
 # such as "k8s:docker://node:24-bookworm".
 containerMode: Host
 
