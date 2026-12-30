@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -64,6 +65,7 @@ type presence struct {
 	fc    *forgejo.Client
 	url   string
 	scope forgejo.Scope
+	name  string
 	reg   *forgejo.Registration // nil until registered
 	// accepted is whether Forgejo has taken a report of reg.
 	accepted bool
@@ -81,13 +83,16 @@ func (t *presenceTracker) keepOnline(
 	log := logf.FromContext(ctx)
 	p := t.entry(types.NamespacedName{Namespace: rss.Namespace, Name: rss.Name})
 	url, scope := rss.Spec.Forgejo.URL, forgejoScope(rss.Spec.Forgejo.Scope)
-	if p.url != url || p.scope != scope {
+	// Forgejo has no field for how many jobs a runner can take, and no call to
+	// rename one: a new maximum means a new entry.
+	name := fmt.Sprintf("%s (max %d)", rss.Name, rss.Spec.MaxRunners)
+	if p.url != url || p.scope != scope || p.name != name {
 		if p.reg != nil {
 			if err := p.fc.DeleteRunner(ctx, p.scope, p.reg.ID); err != nil {
-				log.Info("the scale set's online entry stays at its old address", "runnerId", p.reg.ID, "cause", err.Error())
+				log.Info("the scale set's previous online entry is still in Forgejo", "runnerId", p.reg.ID, "cause", err.Error())
 			}
 		}
-		*p = presence{url: url, scope: scope}
+		*p = presence{url: url, scope: scope, name: name}
 	}
 	p.fc = fc
 
@@ -107,7 +112,7 @@ func (p *presence) report(
 ) error {
 	p.next = now.Add(presenceInterval)
 	if p.reg == nil {
-		reg, err := p.fc.RegisterRunner(ctx, p.scope, rss.Name, runnerDescription(rss.Namespace, rss.Name), false)
+		reg, err := p.fc.RegisterRunner(ctx, p.scope, p.name, runnerDescription(rss.Namespace, rss.Name), false)
 		if err != nil {
 			return err
 		}

@@ -390,6 +390,23 @@ var _ = Describe("RunnerScaleSet controller", func() {
 			Expect(fake.permanent()).To(Equal(map[int64][]string{id: {"big"}}))
 		})
 
+		It("shows the current maximum in its name", func() {
+			rss := newScaleSet(0, 10)
+			Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+			reconcileSet(rss)
+			old := entryID()
+			entry, _ := fake.runner(old)
+			Expect(entry.Name).To(Equal("linux (max 10)"))
+
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rss), rss)).To(Succeed())
+			rss.Spec.MaxRunners = 3
+			Expect(k8sClient.Update(ctx, rss)).To(Succeed())
+			reconcileSet(rss)
+			Expect(fake.wasDeleted(old)).To(BeTrue())
+			entry, _ = fake.runner(entryID())
+			Expect(entry.Name).To(Equal("linux (max 3)"))
+		})
+
 		It("is registered again after someone deleted it in Forgejo", func() {
 			rss := newScaleSet(0, 10)
 			Expect(k8sClient.Create(ctx, rss)).To(Succeed())
