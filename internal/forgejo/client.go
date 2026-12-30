@@ -119,6 +119,12 @@ func IsNotFound(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound
 }
 
+// IsUnauthorized reports whether err is a 401 from Forgejo.
+func IsUnauthorized(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized
+}
+
 // Observer is told about every API call: its operation (list_jobs,
 // register_runner, …), the HTTP status code (0 when no answer came), and how
 // long it took.
@@ -126,7 +132,7 @@ type Observer func(operation string, code int, d time.Duration)
 
 // Client talks to one Forgejo instance with one token.
 type Client struct {
-	baseURL  string // instance URL + /api/v1, no trailing slash
+	baseURL  string // instance URL, no trailing slash
 	token    string
 	http     *http.Client
 	observer Observer
@@ -148,7 +154,7 @@ func NewClient(instanceURL, token string, httpClient *http.Client) (*Client, err
 		httpClient = &http.Client{Timeout: 30 * time.Second}
 	}
 	return &Client{
-		baseURL: strings.TrimRight(u.String(), "/") + "/api/v1",
+		baseURL: strings.TrimRight(u.String(), "/"),
 		token:   token,
 		http:    httpClient,
 	}, nil
@@ -240,7 +246,25 @@ func (c *Client) DeleteRunner(ctx context.Context, scope Scope, id int64) error 
 	return err
 }
 
+// DeclareRunner tells Forgejo, as the registered runner itself, that it is
+// online and which labels (names only) it has. Forgejo takes a runner for
+// offline a minute after its last call. It gives out jobs only to runners that
+// ask for one, which this doesn't do.
+func (c *Client) DeclareRunner(ctx context.Context, reg *Registration, version string, labels []string) error {
+	// The runner API is Connect RPC, which takes plain JSON too.
+	return c.send(ctx, "declare_runner", http.MethodPost, "/api/actions/runner.v1.RunnerService/Declare", nil,
+		http.Header{"X-Runner-Uuid": {reg.UUID}, "X-Runner-Token": {reg.Token}},
+		map[string]any{"version": version, "labels": labels}, nil)
+}
+
 func (c *Client) do(ctx context.Context, op, method, path string, query url.Values, in, out any) error {
+	return c.send(ctx, op, method, "/api/v1"+path, query,
+		http.Header{"Authorization": {"token " + c.token}}, in, out)
+}
+
+func (c *Client) send(
+	ctx context.Context, op, method, path string, query url.Values, header http.Header, in, out any,
+) error {
 	u := c.baseURL + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
@@ -257,7 +281,7 @@ func (c *Client) do(ctx context.Context, op, method, path string, query url.Valu
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "token "+c.token)
+	req.Header = header
 	req.Header.Set("Accept", "application/json")
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")

@@ -7,7 +7,7 @@ Status: implemented, and tested against Forgejo 15.0.12 with runner 13.3.0. Open
 Run Forgejo Actions jobs on Kubernetes the way
 [ARC](https://github.com/actions/actions-runner-controller) runs GitHub
 Actions jobs: one fresh pod per job, scaled from the job queue (to zero when
-idle), with no long-lived runner credentials sitting in the cluster.
+idle), with no long-lived credentials in the runner pods.
 
 ## What Forgejo gives us (>= 15.0, runner >= 12.8)
 
@@ -174,13 +174,26 @@ follows the number of runners, not the size of the cluster. The user's Secrets
 and ConfigMaps (token, CA bundle) have no such label and are read from the API
 server each time.
 
+### Labels online without a runner
+
+Forgejo shows "No matching online runner with label" for a workflow when no
+runner with its label called in during the last minute. A set at zero runners has
+none, so the scale set controller registers one permanent runner per set and calls
+`Declare` for it every 20 seconds. `Declare` sets the labels and marks the runner
+as online; Forgejo gives out jobs only in `FetchTask`, which the entry never
+calls.
+
+Its credentials stay in memory. They would be worth a Secret only to keep the
+entry across restarts, and replacing it is simpler: the new process registers its
+own entry, and the orphan sweep of its first poll deletes the old one.
+
 ### Orphan sweep
 
 Every runner the operator registers carries a description marker
 (`managed-by=forgejo-runner-operator/{namespace}/{scaleset}`). On a slower
 interval (10 minutes), the scale set controller lists `visible=false`
 runners at its scope and deletes those carrying its marker whose name
-matches no EphemeralRunner. This covers runners leaked by crashes between
+matches no EphemeralRunner, except the set's own online entry. This covers runners leaked by crashes between
 register and status write. A runner is named after its EphemeralRunner, which
 exists before the runner is registered, so a registration in progress is never
 swept.
@@ -245,6 +258,9 @@ not connect.
 
 - Per-job ephemeral credentials. A leaked token can only fetch the job it was
   made for (and with `--handle`, nothing else).
+- The entry that keeps a set's labels online is a permanent runner, whose
+  credentials could fetch any job in the scope with those labels. They stay in
+  the controller's memory and never go into a pod or a Secret.
 - The Forgejo token (PAT) is read by the controller only. It never goes into
   runner pods.
 - Runner pods get `automountServiceAccountToken: false`.

@@ -210,6 +210,7 @@ var _ = Describe("RunnerScaleSet controller", func() {
 
 		moved := newFakeForgejo()
 		defer moved.Close()
+		moved.nextID = first - 1
 		Expect(moved.addRunner("someone else's", "")).To(Equal(first))
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rss), rss)).To(Succeed())
 		rss.Spec.Forgejo.URL = moved.URL
@@ -344,6 +345,168 @@ var _ = Describe("RunnerScaleSet controller", func() {
 		Expect(fake.wasDeleted(orphan)).To(BeTrue())
 		Expect(fake.wasDeleted(other)).To(BeFalse())
 		Expect(fake.wasDeleted(otherSet)).To(BeFalse())
+	})
+
+	Describe("the entry that keeps the labels online", func() {
+		entryID := func() int64 {
+			GinkgoHelper()
+			entries := fake.permanent()
+			Expect(entries).To(HaveLen(1))
+			for id := range entries {
+				return id
+			}
+			return 0
+		}
+
+		It("is registered once and reports less than a minute apart, without a runner", func() {
+			rss := newScaleSet(0, 10)
+			Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+			reconcileSet(rss)
+			id := entryID()
+			Expect(fake.permanent()[id]).To(Equal([]string{"docker"}))
+			Expect(runners()).To(BeEmpty())
+
+			reconcileSet(rss)
+			Expect(fake.declareCount()).To(Equal(1))
+			now = now.Add(presenceInterval)
+			reconcileSet(rss)
+			Expect(fake.declareCount()).To(Equal(2))
+			// The orphan sweep leaves it alone.
+			now = now.Add(orphanSweepInterval)
+			reconcileSet(rss)
+			Expect(entryID()).To(Equal(id))
+		})
+
+		It("reports changed labels", func() {
+			rss := newScaleSet(0, 10)
+			Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+			reconcileSet(rss)
+			id := entryID()
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rss), rss)).To(Succeed())
+			rss.Spec.Labels = []string{"big:host"}
+			Expect(k8sClient.Update(ctx, rss)).To(Succeed())
+			now = now.Add(presenceInterval)
+			reconcileSet(rss)
+			Expect(fake.permanent()).To(Equal(map[int64][]string{id: {"big"}}))
+		})
+
+		It("shows the current maximum in its name", func() {
+			rss := newScaleSet(0, 10)
+			Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+			reconcileSet(rss)
+			old := entryID()
+			entry, _ := fake.runner(old)
+			Expect(entry.Name).To(Equal("linux (max 10)"))
+
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rss), rss)).To(Succeed())
+			rss.Spec.MaxRunners = 3
+			Expect(k8sClient.Update(ctx, rss)).To(Succeed())
+			reconcileSet(rss)
+			Expect(fake.wasDeleted(old)).To(BeTrue())
+			entry, _ = fake.runner(entryID())
+			Expect(entry.Name).To(Equal("linux (max 3)"))
+		})
+
+		It("is registered again after someone deleted it in Forgejo", func() {
+			rss := newScaleSet(0, 10)
+			Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+			reconcileSet(rss)
+			id := entryID()
+			fake.removeRunner(id)
+			now = now.Add(presenceInterval)
+			reconcileSet(rss)
+			Expect(fake.permanent()).To(BeEmpty())
+			now = now.Add(presenceInterval)
+			reconcileSet(rss)
+			Expect(entryID()).NotTo(Equal(id))
+		})
+
+		It("is replaced by a new operator process", func() {
+			rss := newScaleSet(0, 10)
+			Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+			reconcileSet(rss)
+			old := entryID()
+			reconciler = &RunnerScaleSetReconciler{
+				Client: k8sClient, Scheme: k8sClient.Scheme(), Now: func() time.Time { return now },
+			}
+			reconcileSet(rss)
+			Expect(fake.wasDeleted(old)).To(BeTrue())
+			Expect(entryID()).NotTo(Equal(old))
+		})
+
+		It("moves with the scale set to another Forgejo", func() {
+			rss := newScaleSet(0, 10)
+			Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+			reconcileSet(rss)
+			old, oldID := fake, entryID()
+			fake = newFakeForgejo()
+			DeferCleanup(fake.Close)
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rss), rss)).To(Succeed())
+			rss.Spec.Forgejo.URL = fake.URL
+			Expect(k8sClient.Update(ctx, rss)).To(Succeed())
+			reconcileSet(rss)
+			Expect(old.wasDeleted(oldID)).To(BeTrue())
+			Expect(fake.permanent()[entryID()]).To(Equal([]string{"docker"}))
+		})
+
+		It("goes with the scale set, even if Forgejo is away at first", func() {
+			rss := newScaleSet(0, 10)
+			Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+			reconcileSet(rss)
+			Expect(k8sClient.Delete(ctx, rss)).To(Succeed())
+			fake.setForbid(true)
+			Expect(reconcileSet(rss).RequeueAfter).To(Equal(time.Minute))
+			fake.setForbid(false)
+			Expect(reconcileSet(rss).RequeueAfter).To(BeZero())
+			Expect(fake.permanent()).To(BeEmpty())
+		})
+
+		It("retries a failed report at the next poll, but only once", func() {
+			rss := newScaleSet(0, 10)
+			Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+			fake.setDeclareCode(502)
+			reconcileSet(rss)
+			id := entryID()
+			reconcileSet(rss)
+			fake.setDeclareCode(0)
+			reconcileSet(rss)
+			Expect(fake.declareCount()).To(BeZero())
+			now = now.Add(presenceInterval)
+			reconcileSet(rss)
+			Expect(fake.permanent()).To(Equal(map[int64][]string{id: {"docker"}}))
+
+			fake.setDeclareCode(502)
+			now = now.Add(presenceInterval)
+			reconcileSet(rss)
+			fake.setDeclareCode(0)
+			reconcileSet(rss)
+			Expect(fake.declareCount()).To(Equal(2))
+		})
+
+		It("doesn't pile up entries when Forgejo refuses each new one", func() {
+			rss := newScaleSet(0, 10)
+			Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+			fake.setDeclareCode(401)
+			for range 10 {
+				reconcileSet(rss)
+				now = now.Add(presenceInterval)
+			}
+			Expect(fake.registered()).To(Equal(1))
+			Expect(fake.permanent()).To(BeEmpty())
+
+			fake.setDeclareCode(0)
+			now = now.Add(presenceBackoff)
+			reconcileSet(rss)
+			Expect(fake.permanent()[entryID()]).To(Equal([]string{"docker"}))
+		})
+
+		It("doesn't stop runners when it can't be registered", func() {
+			rss := newScaleSet(1, 10)
+			Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+			fake.failRegister = true
+			reconcileSet(rss)
+			Expect(runners()).To(HaveLen(1))
+		})
 	})
 
 	It("reports why Forgejo refused, and keeps polling", func() {
