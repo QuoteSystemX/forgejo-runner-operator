@@ -114,7 +114,7 @@ spec:
                     default: docker:29-dind
                     description: |-
                       Image of the dind sidecar. The default becomes docker:29-dind-rootless
-                      with rootless on; another image must then carry rootlesskit too.
+                      with rootless on; base your own image on it then.
                     type: string
                   mtu:
                     description: |-

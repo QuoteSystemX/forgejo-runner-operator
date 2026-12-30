@@ -31,11 +31,12 @@ spec:
     rootless: true
 ```
 
-Services, `docker build`, Buildx, `docker run --privileged` and the image cache work as before. What differs:
+Services, `docker build`, Buildx and the image cache work as before. What differs:
 
 - **Nodes** need Kubernetes 1.33, containerd 2.0, runc 1.2 and Linux 6.3 or newer, but no settings of their own. On other nodes the pod doesn't start: its events or the sidecar's log say why.
 - **Limits of single containers** (`docker run --memory`, `--cpus`) are ignored. Those in `dind.resources` hold for all of them together.
-- **Your own `dind.image`** must contain `rootlesskit`, as the `-rootless` tags of `docker` do.
+- **`docker run --privileged`** works, but reaches nothing of the node: no cgroups, so kind, k3d and systemd don't start in it, and no devices such as `/dev/kvm`. Emulating other architectures (`docker/setup-qemu-action`) needs Linux 6.7.
+- **Your own `dind.image`** must be based on a `-rootless` tag of `docker`. Its entrypoint isn't run.
 - **The pod template** can't use `hostNetwork`, `hostPID` or `hostIPC`, and its volumes must be on a file system with ID-mapped mounts. ext4, XFS, Btrfs and tmpfs have them, NFS doesn't.
 - **Pod Security**: the namespace must still allow the `privileged` level, because the sidecar's `privileged` is still in the pod's spec.
 

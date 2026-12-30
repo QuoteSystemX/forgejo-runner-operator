@@ -106,7 +106,7 @@ const (
 // DinDConfig tunes the docker:dind sidecar.
 type DinDConfig struct {
 	// Image of the dind sidecar. The default becomes docker:29-dind-rootless
-	// with rootless on; another image must then carry rootlesskit too.
+	// with rootless on; base your own image on it then.
 	// +kubebuilder:default="docker:29-dind"
 	// +optional
 	Image string `json:"image,omitempty"`

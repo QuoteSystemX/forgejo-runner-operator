@@ -349,14 +349,17 @@ func dindContainer(cfg *actionsv1alpha1.DinDConfig) corev1.Container {
 // The pod sees the node's cgroups but may not write them, and only
 // "dockerd --rootless" does without. That mode expects RootlessKit, which has
 // no more work here than to answer dockerd that ports need no forwarding.
+// The XDG variables keep dockerd's usual paths: /run, /etc/docker and
+// /var/lib/docker.
 // Not --net=host: with it "docker version" crashes in dockerd (seen in 29.10.2).
 const rootlessDinDScript = `if grep -q '^ *0 *0 ' /proc/self/uid_map; then
 	echo "this node gave the pod no user namespace, see docs/container-modes.md" >&2
 	exit 1
 fi
 mount --make-rshared /
-export container=docker XDG_RUNTIME_DIR=/run ROOTLESSKIT_STATE_DIR=/run/rootlesskit
-echo root:1:65535 | tee -a /etc/subuid >>/etc/subgid
+export container=docker ROOTLESSKIT_STATE_DIR=/run/rootlesskit
+export XDG_RUNTIME_DIR=/run XDG_CONFIG_HOME=/etc XDG_DATA_HOME=/var/lib
+echo root:1:65535 | tee /etc/subuid >/etc/subgid
 rootlesskit --net=none --state-dir=$ROOTLESSKIT_STATE_DIR sleep infinity &
 until [ -S $ROOTLESSKIT_STATE_DIR/api.sock ]; do kill -0 $!; sleep 0.1; done
 exec docker-init -- "$@"`
@@ -369,7 +372,7 @@ func makeRootless(c *corev1.Container) {
 		c.Image = defaultRootlessDinDImage
 	}
 	c.Command = []string{"sh", "-ec", rootlessDinDScript, "sh"}
-	c.Args = append(c.Args, "--rootless", "--data-root=/var/lib/docker")
+	c.Args = append(c.Args, "--rootless")
 	c.SecurityContext.RunAsUser = ptr.To[int64](0)
 }
 
