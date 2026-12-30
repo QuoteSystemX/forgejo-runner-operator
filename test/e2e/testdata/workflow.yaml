@@ -8,6 +8,8 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' "${ACTIONS_CACHE_URL}_apis/artifactcache/cache?keys=k&version=v")
           echo "the cache answers $code"
           test "$code" = 204
+      # The operator changes hands while this job runs.
+      - run: sleep 30
   docker:
     runs-on: docker
     steps:

@@ -30,6 +30,8 @@ subjects:
 
 Without cert-manager (`certmanager.enable: false`) the endpoint uses a self-signed certificate, and the ServiceMonitor skips verifying it. If you turn on `networkPolicy.enable`, only namespaces labelled `metrics: enabled` can reach the endpoint.
 
+With [two replicas](getting-started.md#two-replicas), scrape each pod, as the ServiceMonitor does, and not the Service address, which leads to a random one. Only the active replica (`leader_election_master_status` is `1`) reports scale sets, runners and jobs. After a takeover these series continue under the new pod's labels, so aggregate them by `namespace` and `scaleset`.
+
 ## Grafana dashboard
 
 [`dashboards/forgejo-runner-operator.json`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dashboards/forgejo-runner-operator.json) shows the metrics below: scale set sizes against `minRunners` and `maxRunners`, job queue and runner startup times, runner outcomes, Forgejo API health, and the controllers' reconcile errors and work queues. Import it in Grafana (*Dashboards → New → Import*) and pick your Prometheus data source. With the Grafana Operator:
@@ -96,23 +98,23 @@ spec:
     - name: forgejo-runner-operator
       rules:
         - alert: ForgejoRunnerScaleSetNotReady
-          expr: forgejo_runner_operator_scaleset_ready == 0
+          expr: min by (namespace, scaleset) (forgejo_runner_operator_scaleset_ready) == 0
           for: 10m
           annotations:
             summary: "Scale set {{ $labels.namespace }}/{{ $labels.scaleset }} can't reach Forgejo"
         - alert: ForgejoRunnerJobsStuck
           # Jobs have been waiting the whole time, with no runner busy.
           expr: |
-            min_over_time(forgejo_runner_operator_scaleset_waiting_jobs[15m]) > 0
+            min by (namespace, scaleset) (min_over_time(forgejo_runner_operator_scaleset_waiting_jobs[15m])) > 0
             and on (namespace, scaleset)
-            max_over_time(forgejo_runner_operator_scaleset_runners{state="running"}[15m]) == 0
+            max by (namespace, scaleset) (max_over_time(forgejo_runner_operator_scaleset_runners{state="running"}[15m])) == 0
           annotations:
             summary: "Jobs for {{ $labels.namespace }}/{{ $labels.scaleset }} have waited 15m with no runner busy"
         - alert: ForgejoRunnerScaleSetAtMax
           expr: |
             sum by (namespace, scaleset) (forgejo_runner_operator_scaleset_runners)
-              >= on (namespace, scaleset) forgejo_runner_operator_scaleset_max_runners
-            and on (namespace, scaleset) forgejo_runner_operator_scaleset_waiting_jobs > 0
+              >= max by (namespace, scaleset) (forgejo_runner_operator_scaleset_max_runners)
+            and max by (namespace, scaleset) (forgejo_runner_operator_scaleset_waiting_jobs) > 0
           for: 30m
           annotations:
             summary: "{{ $labels.namespace }}/{{ $labels.scaleset }} has been at maxRunners with jobs waiting for 30m"

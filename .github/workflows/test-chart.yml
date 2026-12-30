@@ -78,7 +78,9 @@ jobs:
 
       - name: Install Helm chart for project
         run: |
-          helm install my-release ./dist/chart --create-namespace --namespace forgejo-runner-operator-system
+          helm install my-release ./dist/chart --create-namespace --namespace forgejo-runner-operator-system \
+            --set controllerManager.container.image.repository=forgejo-runner-operator \
+            --set controllerManager.replicas=2 --wait
 
       - name: Install a scale set
         run: |
