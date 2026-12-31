@@ -4,8 +4,8 @@ A Kubernetes operator that runs [Forgejo Actions](https://forgejo.org/docs/lates
 
 It is inspired by GitHub's [actions-runner-controller](https://github.com/actions/actions-runner-controller) (ARC), adapted to what Forgejo offers. Forgejo has no job message queue, but it lets you register runners through its API and bind a runner to one job, so the operator polls the queue and starts a runner per job.
 
-!!! warning "Early development"
-    Both controllers work and have been tested against Forgejo 15 and 17, but the API is `v1alpha1` and may still change.
+!!! note
+    Tested with Forgejo 15 and 17. The API is `v1alpha1` and may still change.
 
 | Resource | What it manages |
 |---|---|

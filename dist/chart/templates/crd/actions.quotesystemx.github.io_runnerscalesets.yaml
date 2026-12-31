@@ -346,8 +346,7 @@ spec:
             description: status defines the observed state of RunnerScaleSet
             properties:
               conditions:
-                description: 'Conditions: Ready (Forgejo reachable and the token works)
-                  and Degraded.'
+                description: 'Conditions: Ready (Forgejo reachable and the token works).'
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.

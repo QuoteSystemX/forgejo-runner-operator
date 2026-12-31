@@ -1,6 +1,6 @@
 # Design
 
-Status: implemented, and tested against Forgejo 15.0.12 with runner 13.3.0. Open questions are at the end.
+Status: implemented, and tested against Forgejo 15 and 17 with runner 13.3.0. Open questions are at the end.
 
 ## Goal
 
@@ -39,8 +39,8 @@ How this differs from GitHub, and what it changes in the design:
   needs it (see [Held jobs](#held-jobs)).
 - **No Kubernetes-native job executor.** forgejo-runner runs job containers
   through a Docker API. It has no equivalent of ARC's container hooks (one
-  pod per job container). Upstream is discussing a backend plug-in
-  interface. Until that lands, it's DinD or host mode.
+  pod per job container). Its plug-in interface for that (13.1)
+  is experimental and not used yet, so it's DinD or host mode.
 
 ## Resources
 
