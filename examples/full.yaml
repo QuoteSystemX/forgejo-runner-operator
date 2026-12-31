@@ -26,12 +26,17 @@ spec:
       repositories: ["my-org/web"]
     - priority: -10                 # needs read:repository
       events: ["schedule"]
+  podStartTimeout: 15m              # waiting for a node and pulling images
   runnerImage: code.forgejo.org/forgejo/runner:13.3.0
-  containerMode: DinD
+  imagePullSecretRef:               # login for private images
+    name: registry-login
+  containerMode: DinD               # Host also has jobImage, see host-mode.yaml
   dind:
     image: docker:29-dind-rootless
     rootless: true                  # no root on the node; Kubernetes 1.33, Linux 6.3
     mtu: 1450                       # flannel VXLAN
+    registryMirrors:                # pull-through cache for Docker Hub
+      - http://docker-hub-cache.ci.svc:5000
     resources:
       requests: { cpu: 250m, memory: 512Mi }
       limits: { cpu: "2", memory: 4Gi }
