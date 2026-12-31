@@ -291,7 +291,106 @@ var _ = Describe("EphemeralRunner controller", func() {
 		got := get(er)
 		Expect(got.Status.Phase).To(Equal(actionsv1alpha1.EphemeralRunnerSucceeded))
 		Expect(got.Status.Reason).To(Equal("RunnerGone"))
+		pod := &corev1.Pod{}
+		err = k8sClient.Get(ctx, client.ObjectKeyFromObject(er), pod)
+		Expect(apierrors.IsNotFound(err) || err == nil && !pod.DeletionTimestamp.IsZero()).To(BeTrue(), "the pod is being deleted")
 	})
+
+	It("leaves the pod of a removed runner the grace period the user has set", func() {
+		er := newRunner("linux-cancel2", "handle-10b")
+		er.Spec.Template.Spec.TerminationGracePeriodSeconds = new(int64(60))
+		Expect(k8sClient.Create(ctx, er)).To(Succeed())
+		_, err := reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+
+		setPodPhase(er, corev1.PodRunning, 0)
+		fake.removeRunner(1)
+		_, err = reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(get(er).Status.Reason).To(Equal("RunnerGone"))
+		pod := &corev1.Pod{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(er), pod)).To(Succeed())
+		Expect(pod.DeletionTimestamp.IsZero()).To(BeTrue())
+	})
+
+	It("says why a pod doesn't start, and gives the runner up after the timeout", func() {
+		er := newRunner("linux-stuck", "handle-13")
+		er.Spec.PodStartTimeout.Duration = 2 * time.Second
+		Expect(k8sClient.Create(ctx, er)).To(Succeed())
+		_, err := reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+
+		pod := &corev1.Pod{}
+		setWaiting := func(phase corev1.PodPhase, reason string) {
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(er), pod)).To(Succeed())
+			pod.Status.Phase = phase
+			pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
+				Name:  RunnerContainerName,
+				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason, Message: "no such image"}},
+			}}
+			Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+		}
+		condition := func() *metav1.Condition {
+			return meta.FindStatusCondition(get(er).Status.Conditions, ConditionPodStarted)
+		}
+		check := func() {
+			_, err := reconcileRunner(er)
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		setWaiting(corev1.PodPending, "ContainerCreating")
+		check()
+		Expect(condition()).To(BeNil(), "just starting")
+
+		setWaiting(corev1.PodPending, "ImagePullBackOff")
+		check()
+		Expect(condition().Status).To(Equal(metav1.ConditionFalse))
+		Expect(condition().Reason).To(Equal("ImagePullBackOff"))
+		Expect(condition().Message).To(ContainSubstring("no such image"))
+
+		setWaiting(corev1.PodRunning, "ImagePullBackOff")
+		check()
+		Expect(condition()).To(BeNil(), "started")
+
+		setWaiting(corev1.PodPending, "ImagePullBackOff")
+		pod.Status.ContainerStatuses[0].Name = "extra"
+		pod.Status.ContainerStatuses = append(pod.Status.ContainerStatuses, corev1.ContainerStatus{
+			Name: RunnerContainerName, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+		})
+		Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+		time.Sleep(er.Spec.PodStartTimeout.Duration)
+		check()
+		Expect(get(er).Status.Phase).NotTo(Equal(actionsv1alpha1.EphemeralRunnerFailed), "the runner works")
+
+		setWaiting(corev1.PodPending, "ImagePullBackOff")
+		Eventually(func() string {
+			check()
+			return get(er).Status.Reason
+		}, "10s", "200ms").Should(Equal("PodNotStarted"))
+		got := get(er)
+		Expect(got.Status.Phase).To(Equal(actionsv1alpha1.EphemeralRunnerFailed))
+		Expect(got.Status.Message).To(ContainSubstring("ImagePullBackOff: container runner: no such image"))
+		err = k8sClient.Get(ctx, client.ObjectKeyFromObject(er), pod)
+		Expect(apierrors.IsNotFound(err) || err == nil && !pod.DeletionTimestamp.IsZero()).To(BeTrue(), "the pod is being deleted")
+	})
+
+	DescribeTable("podStartProblem", func(status corev1.PodStatus, want string) {
+		reason, _ := podStartProblem(&corev1.Pod{Status: status})
+		Expect(reason).To(Equal(want))
+	},
+		Entry("nothing known yet", corev1.PodStatus{}, ""),
+		Entry("no node", corev1.PodStatus{Conditions: []corev1.PodCondition{{
+			Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable",
+		}}}, "Unschedulable"),
+		Entry("the Docker sidecar crashes", corev1.PodStatus{
+			InitContainerStatuses: []corev1.ContainerStatus{{
+				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
+			}},
+			ContainerStatuses: []corev1.ContainerStatus{{
+				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "PodInitializing"}},
+			}},
+		}, "CrashLoopBackOff"),
+	)
 
 	It("lets the pod tell how a runner ended that Forgejo has already removed", func() {
 		er := newRunner("linux-sidecar", "handle-12")

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -54,8 +55,21 @@ const (
 	// long Forgejo has been holding that job back.
 	ConditionWaitingForJob = "WaitingForJob"
 
-	// How often a live runner's Forgejo status is refreshed.
+	// ConditionPodStarted is False with the reason while something keeps the
+	// pod from starting.
+	ConditionPodStarted = "PodStarted"
+
+	// How often a live runner's Forgejo status is refreshed, and that of one
+	// with a job: this is how the operator learns that the job was cancelled.
 	runnerStatusInterval = 15 * time.Second
+	runningCheckInterval = 5 * time.Second
+
+	// How long the pod of a runner that Forgejo has removed gets to stop. The
+	// job itself stops within a second or two; after that the runner only
+	// retries to send a log Forgejo no longer takes.
+	goneRunnerGrace = 10 * time.Second
+
+	defaultPodStartTimeout = 10 * time.Minute
 
 	// While a runner created for a job has not been seen busy yet, or an idle
 	// one online, its status is refreshed this often, for up to
@@ -157,6 +171,10 @@ func (r *EphemeralRunnerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, nil
 	}
 
+	if gaveUp, err := r.checkPodStart(ctx, &er, &pod); err != nil || gaveUp {
+		return ctrl.Result{}, err
+	}
+
 	// The pod is pending or running: ask Forgejo whether a job was assigned.
 	runner, err := fc.GetRunner(ctx, scope, er.Status.RunnerID)
 	switch {
@@ -170,8 +188,7 @@ func (r *EphemeralRunnerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			log.Error(err, "checking that Forgejo removed the runner")
 			break
 		}
-		return ctrl.Result{}, r.setPhase(ctx, &er, actionsv1alpha1.EphemeralRunnerSucceeded,
-			"RunnerGone", "Forgejo removed the runner: its job finished or was cancelled")
+		return ctrl.Result{}, r.endRemovedRunner(ctx, &er, &pod)
 	case err != nil:
 		log.Error(err, "reading runner status from Forgejo")
 	case runner.Status == forgejo.RunnerStatusActive && er.Status.Phase != actionsv1alpha1.EphemeralRunnerRunning:
@@ -196,12 +213,98 @@ func (r *EphemeralRunnerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 // statusInterval is how long to wait before refreshing a live runner's
 // Forgejo status.
 func statusInterval(er *actionsv1alpha1.EphemeralRunner, now time.Time) time.Duration {
+	if er.Status.Phase == actionsv1alpha1.EphemeralRunnerRunning {
+		return runningCheckInterval
+	}
 	if (er.Spec.JobHandle != "" || !online(er)) &&
-		er.Status.Phase != actionsv1alpha1.EphemeralRunnerRunning &&
 		now.Sub(er.CreationTimestamp.Time) < jobPickupWindow {
 		return jobPickupInterval
 	}
 	return runnerStatusInterval
+}
+
+// endRemovedRunner finishes a runner that Forgejo has removed and stops its pod.
+func (r *EphemeralRunnerReconciler) endRemovedRunner(
+	ctx context.Context, er *actionsv1alpha1.EphemeralRunner, pod *corev1.Pod,
+) error {
+	if err := r.setPhase(ctx, er, actionsv1alpha1.EphemeralRunnerSucceeded,
+		"RunnerGone", "Forgejo removed the runner: its job finished or was cancelled"); err != nil {
+		return err
+	}
+	if er.Spec.Template.Spec.TerminationGracePeriodSeconds != nil {
+		return nil // The user's choice stands; the pod goes with the runner.
+	}
+	return client.IgnoreNotFound(r.Delete(ctx, pod, client.GracePeriodSeconds(int64(goneRunnerGrace.Seconds()))))
+}
+
+// checkPodStart records what keeps a pending pod from starting, and gives the
+// runner up after podStartTimeout, so that it doesn't hold its slot forever.
+func (r *EphemeralRunnerReconciler) checkPodStart(
+	ctx context.Context, er *actionsv1alpha1.EphemeralRunner, pod *corev1.Pod,
+) (gaveUp bool, err error) {
+	reason, message := "", ""
+	// A pod is pending as long as any container has not started, also when the
+	// runner has: the user's own containers don't end its job.
+	if pod.Status.Phase == corev1.PodPending && !runnerStarted(pod) {
+		reason, message = podStartProblem(pod)
+		timeout := er.Spec.PodStartTimeout.Duration
+		if timeout <= 0 {
+			timeout = defaultPodStartTimeout
+		}
+		if time.Since(pod.CreationTimestamp.Time) >= timeout {
+			// Not if it has started since: it may have a job by now.
+			if err := r.Delete(ctx, pod, client.Preconditions{
+				UID: &pod.UID, ResourceVersion: &pod.ResourceVersion,
+			}); client.IgnoreNotFound(err) != nil {
+				return false, err
+			}
+			if reason == "" {
+				reason, message = "Pending", "the kubelet reports no reason"
+			}
+			return true, r.setPhase(ctx, er, actionsv1alpha1.EphemeralRunnerFailed, "PodNotStarted",
+				fmt.Sprintf("the runner pod did not start within %s: %s: %s", timeout, reason, message))
+		}
+	}
+
+	base := client.MergeFrom(er.DeepCopy())
+	if reason == "" {
+		if !meta.RemoveStatusCondition(&er.Status.Conditions, ConditionPodStarted) {
+			return false, nil
+		}
+		return false, client.IgnoreNotFound(r.Status().Patch(ctx, er, base))
+	}
+	isNew := meta.FindStatusCondition(er.Status.Conditions, ConditionPodStarted) == nil
+	if !meta.SetStatusCondition(&er.Status.Conditions, metav1.Condition{
+		Type: ConditionPodStarted, Status: metav1.ConditionFalse, Reason: reason, Message: message,
+		ObservedGeneration: er.Generation,
+	}) {
+		return false, nil
+	}
+	if err := r.Status().Patch(ctx, er, base); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	if isNew {
+		r.event(er, corev1.EventTypeWarning, reason, "the runner pod can't start: %s", message)
+	}
+	return false, nil
+}
+
+// podStartProblem returns why a pending pod can't start, empty while it is just
+// starting. The kubelet reports a missing volume only as an event of the pod.
+func podStartProblem(pod *corev1.Pod) (reason, message string) {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason != "" {
+			return c.Reason, c.Message
+		}
+	}
+	for _, cs := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses) {
+		w := cs.State.Waiting
+		if w == nil || w.Reason == "" || w.Reason == "ContainerCreating" || w.Reason == "PodInitializing" {
+			continue
+		}
+		return w.Reason, "container " + cs.Name + ": " + w.Message
+	}
+	return "", ""
 }
 
 // checkLeftovers returns an error while the Secret or pod of a deleted runner
@@ -434,6 +537,12 @@ func (r *EphemeralRunnerReconciler) event(obj runtime.Object, eventType, reason,
 	if r.Recorder != nil {
 		r.Recorder.Eventf(obj, nil, eventType, reason, reason, format, args...)
 	}
+}
+
+func runnerStarted(pod *corev1.Pod) bool {
+	return slices.ContainsFunc(pod.Status.ContainerStatuses, func(cs corev1.ContainerStatus) bool {
+		return cs.Name == RunnerContainerName && cs.State.Running != nil
+	})
 }
 
 // runnerTerminated returns how the runner container ended, nil if it has not.

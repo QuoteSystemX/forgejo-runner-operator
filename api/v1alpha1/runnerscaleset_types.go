@@ -182,6 +182,13 @@ type RunnerTemplate struct {
 	// +optional
 	Config string `json:"config,omitempty"`
 
+	// PodStartTimeout is how long the runner may take to start. After that it
+	// fails and its job gets a new one. It has to cover waiting for a node and
+	// pulling images.
+	// +kubebuilder:default="10m"
+	// +optional
+	PodStartTimeout metav1.Duration `json:"podStartTimeout,omitempty"`
+
 	// Template is merged into every runner pod. A container named "runner"
 	// in it is merged with the one the operator builds, so its resources,
 	// env and volume mounts apply to the runner itself.

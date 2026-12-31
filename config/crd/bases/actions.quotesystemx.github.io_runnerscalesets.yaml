@@ -305,6 +305,13 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              podStartTimeout:
+                default: 10m
+                description: |-
+                  PodStartTimeout is how long the runner may take to start. After that it
+                  fails and its job gets a new one. It has to cover waiting for a node and
+                  pulling images.
+                type: string
               pollInterval:
                 default: 3s
                 description: PollInterval is how often Forgejo is asked for waiting
