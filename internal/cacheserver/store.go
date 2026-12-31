@@ -254,14 +254,21 @@ const (
 	deleteGrace = time.Hour
 )
 
+// sweepResult is what a sweep did and what it left.
+type sweepResult struct {
+	removed, kept int
+	size          int64
+}
+
 // sweep removes what is not needed: entries nobody restored for maxAge, entries
 // replaced by a newer one with the same key, the least recently used entries
 // of repositories above maxRepoSize, and unfinished uploads. Replicas may
-// sweep at the same time: removing twice does no harm.
-func (s *store) sweep(ctx context.Context, maxAge time.Duration, maxRepoSize int64, now time.Time) (int, error) {
+// sweep at the same time: removing twice does no harm. The result is nil if the
+// bucket could not be read.
+func (s *store) sweep(ctx context.Context, maxAge time.Duration, maxRepoSize int64, now time.Time) (*sweepResult, error) {
 	used := map[string]time.Time{}
 	if err := s.list(ctx, usedDir, func(o minio.ObjectInfo) { used[o.Key] = o.LastModified }); err != nil {
-		return 0, err
+		return nil, err
 	}
 	repos := map[string][]entry{}
 	newest := map[string]time.Time{}
@@ -278,11 +285,11 @@ func (s *store) sweep(ctx context.Context, maxAge time.Duration, maxRepoSize int
 		repos[repo] = append(repos[repo], entry{name: o.Key, size: o.Size, created: created})
 	})
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 
+	res := &sweepResult{}
 	var errs []error
-	removed := 0
 	kept := map[string]bool{}
 	for repo, entries := range repos {
 		lastUse := func(e entry) time.Time {
@@ -309,16 +316,18 @@ func (s *store) sweep(ctx context.Context, maxAge time.Duration, maxRepoSize int
 			unused := now.Sub(lastUse(e))
 			replaced := newest[group].After(e.created) && now.Sub(newest[group]) > deleteGrace
 			if unused > deleteGrace && (unused > maxAge || replaced || size+e.size > maxRepoSize) {
-				if err := s.remove(ctx, e.name); err != nil {
-					errs = append(errs, err)
+				err := s.remove(ctx, e.name)
+				if err == nil {
+					res.removed++
 					continue
 				}
-				removed++
-				continue
+				errs = append(errs, err)
 			}
 			size += e.size
 			kept[usedName(e.name)] = true
+			res.kept++
 		}
+		res.size += size
 	}
 	for name, t := range used {
 		if !kept[name] && now.Sub(t) > deleteGrace {
@@ -341,5 +350,5 @@ func (s *store) sweep(ctx context.Context, maxAge time.Duration, maxRepoSize int
 			errs = append(errs, err)
 		}
 	}
-	return removed, errors.Join(errs...)
+	return res, errors.Join(errs...)
 }

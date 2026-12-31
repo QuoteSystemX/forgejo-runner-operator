@@ -73,7 +73,7 @@ func (f *fixture) advance(d time.Duration) { f.clock.Add(d.Milliseconds()) }
 
 func (f *fixture) sweep() {
 	f.t.Helper()
-	if _, err := f.srv.store.sweep(f.t.Context(), f.srv.opts.MaxAge, f.srv.opts.MaxRepoSize, f.srv.now()); err != nil {
+	if err := f.srv.sweep(f.t.Context()); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -479,6 +479,57 @@ func TestStorageFails(t *testing.T) {
 	w := j.do("GET", "/cache?keys=k&version=v", nil)
 	if w.Code != 500 || strings.Contains(w.Body.String(), "AccessDenied") {
 		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	f := newFixture(t)
+	j := f.job("acme/app", "")
+	j.save("go-1", "12345")
+	j.save("go-1", "123456")
+	j.restore("go-1")
+	j.restore("go-2,go-")
+	j.find("node")
+	j.commit("77", 1)
+	_, path := j.find("go-1")
+	if w := j.do("GET", path, nil, "Range", "bytes=2-3"); w.Code != 206 || w.Body.String() != "34" {
+		t.Errorf("a range: %d %q", w.Code, w.Body)
+	}
+	if w := j.do("GET", path, nil, "Range", "bytes=0-1,3-4"); w.Code != 200 || w.Body.String() != "123456" {
+		t.Errorf("several ranges: %d %q", w.Code, w.Body)
+	}
+	f.s3.cutOff.Store(true)
+	if w := j.do("GET", path, nil); strings.Contains(w.Body.String(), "message") {
+		t.Errorf("an error in the middle of the entry: %q", w.Body)
+	}
+	f.advance(2 * time.Hour)
+	f.sweep()
+	f.http.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), "GET", "/readyz", nil))
+
+	w := httptest.NewRecorder()
+	f.srv.Metrics().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/metrics", nil))
+	for _, want := range []string{
+		`lookups_total{result="hit"} 2`,
+		`lookups_total{result="partial"} 1`,
+		`lookups_total{result="miss"} 1`,
+		`requests_total{operation="commit",result="ok"} 2`,
+		`requests_total{operation="commit",result="refused"} 1`,
+		`requests_total{operation="download",result="ok"} 4`,
+		`requests_total{operation="download",result="failed"} 1`,
+		`saved_bytes_total 11`,
+		`restored_bytes_total 23`,
+		`removed_entries_total 1`,
+		`entries 1`,
+		`size_bytes 6`,
+		`s3_ready 1`,
+		`requests_total{operation="find",result="failed"} 0`,
+	} {
+		if !strings.Contains(w.Body.String(), "\nforgejo_runner_operator_cache_"+want+"\n") {
+			t.Errorf("no %s", want)
+		}
+	}
+	if t.Failed() {
+		t.Log(w.Body)
 	}
 }
 

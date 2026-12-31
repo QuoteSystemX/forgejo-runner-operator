@@ -1,17 +1,17 @@
 # Metrics
 
-The operator serves Prometheus metrics on its metrics endpoint (`:8443`, HTTPS, `/metrics`), next to the standard controller-runtime and Go runtime metrics. All of its own metrics start with `forgejo_runner_operator_`.
+The operator serves Prometheus metrics on its metrics endpoint (`:8443`, HTTPS, `/metrics`), next to the standard controller-runtime and Go runtime metrics. All of its own metrics start with `forgejo_runner_operator_`. The [cache server](cache.md) has an endpoint of its own.
 
 ## Scraping
 
-The Helm chart creates the metrics Service by default (`metrics.enable: true`). To have the Prometheus Operator scrape it, turn on the ServiceMonitor:
+The Helm chart creates the metrics Service by default (`metrics.enable: true`). To have the Prometheus Operator scrape it and the cache server, turn on the ServiceMonitors:
 
 ```yaml
 prometheus:
   enable: true
 ```
 
-The endpoint checks who is asking: Prometheus's service account needs the `forgejo-runner-operator-metrics-reader` ClusterRole that the chart creates.
+The operator's endpoint checks who is asking: Prometheus's service account needs the `forgejo-runner-operator-metrics-reader` ClusterRole that the chart creates.
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -30,11 +30,13 @@ subjects:
 
 Without cert-manager (`certmanager.enable: false`) the endpoint uses a self-signed certificate, and the ServiceMonitor skips verifying it. If you turn on `networkPolicy.enable`, only namespaces labelled `metrics: enabled` can reach the endpoint.
 
+The cache server serves plain HTTP on port 8080 of the Service `forgejo-runner-operator-cache`, without a login: the metrics are totals and name no repository. Runner pods can't reach that port.
+
 With [two replicas](getting-started.md#two-replicas), scrape each pod, as the ServiceMonitor does, and not the Service address, which leads to a random one. Only the active replica (`leader_election_master_status` is `1`) reports scale sets, runners and jobs. After a takeover these series continue under the new pod's labels, so aggregate them by `namespace` and `scaleset`.
 
 ## Grafana dashboard
 
-[`dashboards/forgejo-runner-operator.json`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dashboards/forgejo-runner-operator.json) shows the metrics below: scale set sizes against `minRunners` and `maxRunners`, job queue and runner startup times, runner outcomes, Forgejo API health, and the controllers' reconcile errors and work queues. Import it in Grafana (*Dashboards → New → Import*) and pick your Prometheus data source. With the Grafana Operator:
+[`dashboards/forgejo-runner-operator.json`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dashboards/forgejo-runner-operator.json) shows the metrics below: scale set sizes against `minRunners` and `maxRunners`, job queue and runner startup times, runner outcomes, Forgejo API health, the job cache, and the controllers' reconcile errors and work queues. Import it in Grafana (*Dashboards → New → Import*) and pick your Prometheus data source. With the Grafana Operator:
 
 ```yaml
 apiVersion: grafana.integreatly.org/v1beta1
@@ -86,6 +88,23 @@ Both histograms are only as fine as the polling: a runner created for a job is c
 | `forgejo_runner_operator_forgejo_requests_total` | counter | Forgejo API calls, by `operation` (`list_jobs`, `register_runner`, `get_runner`, `list_runners`, `delete_runner`, `declare_runner`) and `code` (the HTTP status, or `error` when no answer came). |
 | `forgejo_runner_operator_forgejo_request_duration_seconds` | histogram | API call latency, by `operation`. |
 
+## Job cache
+
+From the cache server.
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `forgejo_runner_operator_cache_lookups_total` | counter | Restores asked for, by `result`: `hit` (the exact key), `partial` (one of the `restore-keys`) or `miss`. |
+| `forgejo_runner_operator_cache_requests_total` | counter | Requests of runners, by `operation` (`find`, `reserve`, `upload`, `commit`, `download`, `clean`) and `result`: `ok`, `refused` (the request was wrong), `failed` (S3 failed, see the log) or `canceled` (the runner went away). |
+| `forgejo_runner_operator_cache_saved_bytes_total` | counter | Size of the entries saved. |
+| `forgejo_runner_operator_cache_restored_bytes_total` | counter | Bytes read from S3 to restore entries. |
+| `forgejo_runner_operator_cache_removed_entries_total` | counter | Entries removed by the cleanup. |
+| `forgejo_runner_operator_cache_entries` | gauge | Entries in the bucket after the last cleanup, which runs at the start and then hourly. |
+| `forgejo_runner_operator_cache_size_bytes` | gauge | Their size. |
+| `forgejo_runner_operator_cache_s3_ready` | gauge | `1` when the last readiness check could use the bucket, `0` otherwise. A server that can't gets no requests, so `failed` stays low while S3 is down. |
+
+With several replicas of the cache server, take the `sum` of the counters but the `max` of `entries` and `size_bytes`: each replica counts the whole bucket.
+
 ## Example alerts
 
 ```yaml
@@ -123,6 +142,13 @@ spec:
             sum by (namespace, scaleset) (increase(forgejo_runner_operator_runners_completed_total{phase="Failed"}[1h])) > 3
           annotations:
             summary: "Runners of {{ $labels.namespace }}/{{ $labels.scaleset }} are failing"
+        - alert: ForgejoRunnerCacheStorageFails
+          expr: |
+            forgejo_runner_operator_cache_s3_ready == 0
+            or increase(forgejo_runner_operator_cache_requests_total{result="failed"}[15m]) > 3
+          for: 5m
+          annotations:
+            summary: "The job cache can't use its S3 storage"
 ```
 
 Some useful queries:

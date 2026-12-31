@@ -42,6 +42,7 @@ func runCacheServer(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("cache-server", flag.ExitOnError)
 	o := cacheserver.Options{}
 	addr := fs.String("bind-address", ":4000", "The address to listen on.")
+	metricsAddr := fs.String("metrics-bind-address", ":8080", "The address to serve Prometheus metrics on.")
 	keyFile := fs.String("key-file", "", "The file with the key runners' secrets are derived from.")
 	fs.StringVar(&o.S3.Endpoint, "s3-endpoint", "", "The URL of the S3 server.")
 	fs.StringVar(&o.S3.Region, "s3-region", "", "The region of the bucket.")
@@ -74,8 +75,13 @@ func runCacheServer(ctx context.Context, args []string) error {
 	server := &http.Server{
 		Addr: *addr, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
 	}
-	failed := make(chan error, 1)
+	metrics := http.NewServeMux()
+	metrics.Handle("GET /metrics", s.Metrics())
+	// A port of its own, which jobs don't reach.
+	metricsServer := &http.Server{Addr: *metricsAddr, Handler: metrics, ReadHeaderTimeout: 10 * time.Second}
+	failed := make(chan error, 2)
 	go func() { failed <- server.ListenAndServe() }()
+	go func() { failed <- metricsServer.ListenAndServe() }()
 	go s.Sweep(ctx)
 	o.Log.Info("serving", "address", *addr)
 

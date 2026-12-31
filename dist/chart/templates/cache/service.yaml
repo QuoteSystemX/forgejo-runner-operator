@@ -15,4 +15,7 @@ spec:
     - name: http
       port: 4000
       targetPort: http
+    - name: metrics
+      port: 8080
+      targetPort: metrics
 {{- end }}

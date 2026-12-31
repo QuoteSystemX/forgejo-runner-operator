@@ -43,6 +43,7 @@ type fakeS3 struct {
 	now     func() time.Time
 	fail    bool
 	noParts atomic.Bool // refuses parts before reading them
+	cutOff  atomic.Bool // ends objects after half of them
 }
 
 type fakeObject struct {
@@ -180,6 +181,12 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("ETag", etag(o.data))
+		if f.cutOff.Load() && r.Method == http.MethodGet {
+			w.Header().Set("Content-Length", strconv.Itoa(len(o.data)))
+			w.Header().Set("Last-Modified", o.modified.UTC().Format(http.TimeFormat))
+			_, _ = w.Write(o.data[:len(o.data)/2])
+			return
+		}
 		http.ServeContent(w, r, "", o.modified, bytes.NewReader(o.data))
 	}
 }
