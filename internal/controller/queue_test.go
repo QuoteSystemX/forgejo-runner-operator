@@ -71,6 +71,23 @@ func TestPlanScaleExplainsSlotsHeldByIdleRunners(t *testing.T) {
 	if p.Queue[0].Reason != reasonRunnerNotStarted || p.Queue[1].Reason != reasonMaxRunnersReached {
 		t.Errorf("Queue = %+v, want a to wait for idle-0 and b for a slot", p.Queue)
 	}
+
+	held := map[string]jobTimes{"a": {held: planNow}}
+	p = planScale([]forgejo.Job{waitingJob(1, "a")}, []*actionsv1alpha1.EphemeralRunner{stuck},
+		held, 1, 1, "h", time.Time{}, planNow)
+	if p.Queue[0].Reason != reasonHeldByForgejo {
+		t.Errorf("Queue = %+v, want a to be held", p.Queue)
+	}
+
+	// idle-0 has just taken a job, and doesn't show it yet.
+	taken := waitingJob(1, "a")
+	taken.Status = forgejo.JobStatusRunning
+	ready := onlineIdle("idle-0", "h", actionsv1alpha1.EphemeralRunnerRegistered)
+	p = planScale([]forgejo.Job{taken, waitingJob(2, "b")}, []*actionsv1alpha1.EphemeralRunner{ready},
+		nil, 1, 1, "h", time.Time{}, planNow)
+	if p.Queue[0].Reason != reasonMaxRunnersReached {
+		t.Errorf("Queue = %+v, want b to wait for a slot", p.Queue)
+	}
 }
 
 func TestPlanScaleGivesLowPrioritiesATurn(t *testing.T) {

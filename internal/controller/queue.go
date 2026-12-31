@@ -96,10 +96,9 @@ func (p *scalePlan) explainQueue(
 	for _, j := range p.BindJobs {
 		getsRunner[j.Handle] = true
 	}
-	// These would run on the idle runners, if those were ready and Forgejo
-	// handed the jobs out.
+	// These would run on the idle runners, if those were ready.
 	for i, j := range next[:min(len(next), len(idle))] {
-		if times[j.Handle].held.IsZero() {
+		if times[j.Handle].held.IsZero() && !online(idle[i]) {
 			runnerOf[j.Handle] = idle[i]
 		}
 	}

@@ -28,7 +28,7 @@ const (
 	runsPerPoll = 10
 	// runReadTimeout limits how long reading runs may delay the scaling.
 	runReadTimeout = 5 * time.Second
-	// runReadPause is how long nothing is read after a failure.
+	// runReadPause is how long a run is left alone after a failure.
 	runReadPause = time.Minute
 )
 
@@ -182,8 +182,12 @@ func (t *runTracker) read(
 	})
 	ctx, cancel := context.WithTimeout(ctx, runReadTimeout)
 	defer cancel()
-	for _, id := range ids[:min(len(ids), runsPerPoll)] {
+	for i, id := range ids[:min(len(ids), runsPerPoll)] {
 		apply, err := get(ctx, runs[id].repository, id.run)
+		if i > 0 && ctx.Err() != nil {
+			// The others used up the time. It comes first in the next poll.
+			return
+		}
 		t.mu.Lock()
 		if err == nil {
 			s.works = true

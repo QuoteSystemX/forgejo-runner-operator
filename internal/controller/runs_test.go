@@ -2,6 +2,8 @@ package controller
 
 import (
 	"context"
+	"slices"
+	"testing"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -10,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -245,3 +248,54 @@ var _ = Describe("Queue and priorities", func() {
 		Expect(reconciler.runs.sources).To(HaveKey(runSourceKey(rss)))
 	})
 })
+
+func TestRunTrackerDoesNotBlameRunsForTheTimeOthersTook(t *testing.T) {
+	var tracker runTracker
+	jobs := []forgejo.Job{waitingJob(1, "a"), waitingJob(2, "b")}
+	for i := range jobs {
+		jobs[i].RunID, jobs[i].HTMLURL = int64(7+i), "http://forgejo/acme/web/actions/runs/1/jobs/0/attempt/1"
+	}
+	tracker.see(types.NamespacedName{Name: "linux"}, "source", forgejo.Scope{}, jobs)
+	read := func(now time.Time, takesTooLong int64) (asked []int64) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		tracker.read(ctx, "source", now, func(*runInfo) bool { return true },
+			func(ctx context.Context, _ string, id int64) (func(*runInfo), error) {
+				if _, ok := ctx.Deadline(); !ok {
+					t.Error("nothing limits how long the scaling waits")
+				}
+				asked = append(asked, id)
+				if id == takesTooLong {
+					cancel()
+				}
+				return func(info *runInfo) { info.blocked, info.blockedRead = jobs, now }, ctx.Err()
+			})
+		return asked
+	}
+	infos := func() (seven, eight *runInfo) {
+		for key, info := range tracker.sources["source"].runs {
+			if key.run == 7 {
+				seven = info
+			} else {
+				eight = info
+			}
+		}
+		return seven, eight
+	}
+	if asked := read(planNow, 8); !slices.Equal(asked, []int64{7, 8}) {
+		t.Fatalf("asked %v", asked)
+	}
+	if _, eight := infos(); eight.problem != nil {
+		t.Errorf("8 is blamed: %v", eight.problem)
+	}
+	// 8 comes first now, and has nobody else to blame. Nor is 7 asked in vain.
+	if asked := read(planNow.Add(time.Second), 0); !slices.Equal(asked, []int64{8, 7}) {
+		t.Fatalf("asked %v", asked)
+	}
+	if asked := read(planNow.Add(2*time.Second), 7); !slices.Equal(asked, []int64{7}) {
+		t.Fatalf("asked %v", asked)
+	}
+	if seven, _ := infos(); seven.problem == nil || seven.blocked != nil {
+		t.Errorf("7 = %+v, want a problem and no outdated jobs", seven)
+	}
+}

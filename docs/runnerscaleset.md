@@ -94,7 +94,7 @@ my-org/web    deploy   NeedsOtherJobs      it needs other jobs first: test
 | `RunnerStarting` | The job's runner, or an idle one that could take the job, is being created or is starting. |
 | `RunnerNotStarted` | Something keeps the runner's pod from starting: no node has room, an image can't be pulled. The message is Kubernetes' own. |
 | `RunnerFailed` | The runner failed. The job gets a new one within a minute. |
-| `MaxRunnersReached` | The set has `maxRunners` runners, and other jobs go first. |
+| `MaxRunnersReached` | The set has `maxRunners` runners, and none of them is for this job. |
 | `HeldByForgejo` | A runner asked for the job and didn't get it, most likely because another run of its [concurrency group](https://forgejo.org/docs/latest/user/actions/reference/#concurrency) is not finished. |
 | `NeedsOtherJobs` | The jobs in its `needs` are not finished. These come last in the list and are not part of `waitingJobs`. Needs [run details](#run-details). |
 
