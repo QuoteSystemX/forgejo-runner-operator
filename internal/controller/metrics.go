@@ -54,6 +54,11 @@ var (
 		Namespace: metricsNamespace, Subsystem: scaleSetSubsystem, Name: "waiting_jobs",
 		Help: "Jobs waiting in Forgejo that the scale set can serve.",
 	}, scaleSetLabels)
+	scaleSetQueuedJobs = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Namespace: metricsNamespace, Subsystem: scaleSetSubsystem, Name: "queued_jobs",
+		Help: "Jobs for the scale set that have not started, by the reason why. " +
+			"Includes the ones that need other jobs first, which are not in waiting_jobs.",
+	}, append(scaleSetLabels, "reason"))
 	scaleSetRunners = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: metricsNamespace, Subsystem: scaleSetSubsystem, Name: "runners",
 		Help: "The scale set's runners, by state: idle (started, no job yet) or running.",
@@ -102,14 +107,14 @@ var (
 	scaleSetVecs = []interface {
 		DeletePartialMatch(prometheus.Labels) int
 	}{
-		scaleSetWaitingJobs, scaleSetRunners, scaleSetMinRunners, scaleSetMaxRunners,
+		scaleSetWaitingJobs, scaleSetQueuedJobs, scaleSetRunners, scaleSetMinRunners, scaleSetMaxRunners,
 		scaleSetReady, runnersCompleted, runnerStartup, jobQueue,
 	}
 )
 
 func init() {
 	ctrlmetrics.Registry.MustRegister(
-		scaleSetWaitingJobs, scaleSetRunners, scaleSetMinRunners, scaleSetMaxRunners, scaleSetReady,
+		scaleSetWaitingJobs, scaleSetQueuedJobs, scaleSetRunners, scaleSetMinRunners, scaleSetMaxRunners, scaleSetReady,
 		runnersCompleted, runnerStartup, jobQueue,
 		forgejoRequests, forgejoRequestDuration,
 	)
@@ -136,6 +141,13 @@ func recordScaleSetStatus(rss *actionsv1alpha1.RunnerScaleSet) {
 	scaleSetRunners.WithLabelValues(ns, name, "running").Set(float64(rss.Status.RunningRunners))
 	scaleSetMinRunners.WithLabelValues(ns, name).Set(float64(rss.Spec.MinRunners))
 	scaleSetMaxRunners.WithLabelValues(ns, name).Set(float64(rss.Spec.MaxRunners))
+}
+
+// recordQueue publishes why jobs wait. A reason no job has is 0, not missing.
+func recordQueue(rss *actionsv1alpha1.RunnerScaleSet, reasons map[string]int) {
+	for _, reason := range queueReasons {
+		scaleSetQueuedJobs.WithLabelValues(rss.Namespace, rss.Name, reason).Set(float64(reasons[reason]))
+	}
 }
 
 func setScaleSetReady(rss *actionsv1alpha1.RunnerScaleSet, ready bool) {
@@ -184,7 +196,10 @@ func recordJobStarted(er *actionsv1alpha1.EphemeralRunner, now time.Time) {
 
 // jobTimes is what a scale set remembers about a job.
 type jobTimes struct {
-	firstSeen time.Time
+	// priority and repository are set anew for each poll.
+	priority   int32
+	repository string
+	firstSeen  time.Time
 	// gone is the first poll that no longer listed the job as waiting. Zero
 	// while it waits.
 	gone time.Time
@@ -205,6 +220,8 @@ type jobTracker struct {
 	jobs map[types.NamespacedName]map[string]jobTimes
 	// runs have active jobs, as of the last poll.
 	runs map[types.NamespacedName]map[runKey]bool
+	// turns are when a job of a lower priority last got its turn.
+	turns map[types.NamespacedName]time.Time
 }
 
 // update records the handles waiting now, forgets the ones that stopped
@@ -215,6 +232,7 @@ func (t *jobTracker) update(key types.NamespacedName, jobs []forgejo.Job, now ti
 	if t.jobs == nil {
 		t.jobs = map[types.NamespacedName]map[string]jobTimes{}
 		t.runs = map[types.NamespacedName]map[runKey]bool{}
+		t.turns = map[types.NamespacedName]time.Time{}
 	}
 	cur := make(map[string]jobTimes, len(jobs))
 	for handle, times := range t.jobs[key] {
@@ -277,9 +295,22 @@ func (t *jobTracker) markHeld(key types.NamespacedName, handle string, now time.
 	}
 }
 
+func (t *jobTracker) lastTurn(key types.NamespacedName) time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.turns[key]
+}
+
+func (t *jobTracker) markTurn(key types.NamespacedName, now time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.turns[key] = now
+}
+
 func (t *jobTracker) forget(key types.NamespacedName) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.jobs, key)
 	delete(t.runs, key)
+	delete(t.turns, key)
 }

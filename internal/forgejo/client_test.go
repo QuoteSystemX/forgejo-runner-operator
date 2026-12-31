@@ -210,3 +210,45 @@ func TestObserver(t *testing.T) {
 		t.Fatalf("calls = %v, want %v", calls, want)
 	}
 }
+
+func TestJobRepository(t *testing.T) {
+	for url, want := range map[string]string{
+		"https://git.example.com/acme/web/actions/runs/7/jobs/0/attempt/1":     "acme/web",
+		"https://example.com/forgejo/acme/web/actions/runs/7/jobs/0/attempt/1": "acme/web",
+		"https://git.example.com/acme/web/settings":                            "",
+		"": "",
+	} {
+		if got := (Job{HTMLURL: url}).Repository(); got != want {
+			t.Errorf("Repository() of %q = %q, want %q", url, got, want)
+		}
+	}
+}
+
+func TestRunRequests(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/repos/acme/web/actions/runs/7":
+			_, _ = w.Write([]byte(`{"workflow_id":"ci.yml","event":"push","trigger_event":"schedule","prettyref":"main"}`))
+		case "/api/v1/repos/acme/web/actions/runs/7/jobs":
+			_, _ = w.Write([]byte(`[{"id":1,"status":"blocked","needs":["build"]}]`))
+		default:
+			http.Error(w, "{}", http.StatusForbidden)
+		}
+	}))
+	defer srv.Close()
+	c, err := NewClient(srv.URL, "t", srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := c.GetRun(t.Context(), "acme/web", 7)
+	if want := (Run{WorkflowID: "ci.yml", Event: "schedule", Ref: "main"}); err != nil || *run != want {
+		t.Errorf("GetRun() = %+v, %v, want %+v", run, err, want)
+	}
+	jobs, err := c.ListRunJobs(t.Context(), "acme/web", 7)
+	if err != nil || len(jobs) != 1 || jobs[0].Status != JobStatusBlocked || jobs[0].Needs[0] != "build" {
+		t.Errorf("ListRunJobs() = %+v, %v", jobs, err)
+	}
+	if _, err := c.GetRun(t.Context(), "acme/other", 7); !IsForbidden(err) {
+		t.Errorf("GetRun() without access = %v, want a 403", err)
+	}
+}

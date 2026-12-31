@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -74,6 +75,7 @@ type RunnerScaleSetReconciler struct {
 	lastSweep map[types.UID]time.Time
 
 	jobs     jobTracker
+	runs     runTracker
 	presence presenceTracker
 }
 
@@ -128,13 +130,17 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	}
 	now := r.now()
 	times := r.jobs.update(req.NamespacedName, servableJobs, now)
+	source := runSourceKey(&rss)
+	r.runs.see(req.NamespacedName, source, scope, servableJobs)
+	rules := r.prioritize(ctx, fc, &rss, source, servableJobs, times, now)
 
 	runners, err := r.listRunners(ctx, &rss)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 	hash := templateHash(&rss.Spec.RunnerTemplate, runnerCacheRef(r.CacheServerURL, &rss.Spec.RunnerTemplate))
-	plan := planScale(servableJobs, runners, times, int(rss.Spec.MinRunners), int(rss.Spec.MaxRunners), hash, now)
+	plan := planScale(servableJobs, runners, times, int(rss.Spec.MinRunners), int(rss.Spec.MaxRunners), hash,
+		r.jobs.lastTurn(req.NamespacedName), now)
 
 	// First: the shorter the time since Forgejo listed the job as waiting, the
 	// less likely it is to hand the job over just before its runner goes.
@@ -190,17 +196,25 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 			return ctrl.Result{}, err
 		}
 	}
+	if plan.Turn {
+		r.jobs.markTurn(req.NamespacedName, now)
+	}
 	for _, name := range idleRunnerNames(rss.Name, runners, plan.NewIdle) {
 		if err := r.createRunner(ctx, &rss, name, hash, "", 0, time.Time{}); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
 
+	// Last: runners must not wait for it.
+	setRunDetails(&rss, r.runs.readBlocked(ctx, fc, source, now))
+	r.queueBlocked(&plan, source, names, servableJobs, rules)
+
 	created := len(plan.BindJobs) + plan.NewIdle
 	rss.Status.WaitingJobs = clampInt32(plan.Waiting)
 	rss.Status.CurrentRunners = clampInt32(plan.Current + created)
 	rss.Status.RunningRunners = clampInt32(plan.Running)
 	rss.Status.IdleRunners = rss.Status.CurrentRunners - rss.Status.RunningRunners
+	rss.Status.Queue = plan.Queue
 	rss.Status.LastPollTime = &metav1.Time{Time: now}
 	rss.Status.ObservedGeneration = rss.Generation
 	meta.SetStatusCondition(&rss.Status.Conditions, metav1.Condition{
@@ -211,8 +225,58 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	recordScaleSetStatus(&rss)
+	recordQueue(&rss, plan.Reasons)
 	setScaleSetReady(&rss, true)
 	return ctrl.Result{RequeueAfter: plan.nextPoll(poll)}, nil
+}
+
+// prioritize fills in the priority and repository of jobs in times. It returns
+// the compiled rules.
+func (r *RunnerScaleSetReconciler) prioritize(
+	ctx context.Context, fc *forgejo.Client, rss *actionsv1alpha1.RunnerScaleSet, source string,
+	jobs []forgejo.Job, times map[string]jobTimes, now time.Time,
+) []priorityRule {
+	rules, needRuns := compilePriorities(rss.Spec.Priorities)
+	if needRuns {
+		setRunDetails(rss, r.runs.readRuns(ctx, fc, source, now))
+	}
+	scope := forgejoScope(rss.Spec.Forgejo.Scope)
+	for _, j := range jobs {
+		if t, ok := times[j.Handle]; ok {
+			t.repository = repositoryOf(j, scope)
+			t.priority = jobPriority(rules, j, t.repository, r.runs.run(source, runKey{j.RepoID, j.RunID}))
+			times[j.Handle] = t
+		}
+	}
+	return rules
+}
+
+// queueBlocked adds to plan's queue the blocked jobs the set can serve. known
+// are the jobs it already has: one of them may have been blocked a moment ago.
+func (r *RunnerScaleSetReconciler) queueBlocked(
+	plan *scalePlan, source string, names []string, known []forgejo.Job, rules []priorityRule,
+) {
+	jobs, repositories := r.runs.blocked(source)
+	jobs = slices.DeleteFunc(jobs, func(j forgejo.Job) bool {
+		return !servable(j, names) || slices.ContainsFunc(known, func(k forgejo.Job) bool { return k.ID == j.ID })
+	})
+	times := map[int64]jobTimes{}
+	for _, j := range jobs {
+		repository := repositories[j.ID]
+		times[j.ID] = jobTimes{
+			repository: repository,
+			priority:   jobPriority(rules, j, repository, r.runs.run(source, runKey{j.RepoID, j.RunID})),
+		}
+	}
+	plan.addBlocked(jobs, times)
+}
+
+// setRunDetails sets the RunDetails condition, if c is not nil.
+func setRunDetails(rss *actionsv1alpha1.RunnerScaleSet, c *metav1.Condition) {
+	if c != nil {
+		c.ObservedGeneration = rss.Generation
+		meta.SetStatusCondition(&rss.Status.Conditions, *c)
+	}
 }
 
 // retire deletes an idle runner unless it has taken a job, or finished one. Its
@@ -431,6 +495,7 @@ func (r *RunnerScaleSetReconciler) forgejoClient(
 // registration that kept its labels online.
 func (r *RunnerScaleSetReconciler) forget(ctx context.Context, key types.NamespacedName) ctrl.Result {
 	r.jobs.forget(key)
+	r.runs.forget(key)
 	forgetScaleSetMetrics(key)
 	if err := r.presence.forget(ctx, key); err != nil {
 		logf.FromContext(ctx).Info("the deleted scale set's online entry is still in Forgejo, will retry", "cause", err.Error())

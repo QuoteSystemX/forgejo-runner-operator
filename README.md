@@ -49,7 +49,8 @@ This is a fork of [duchaineo1/forgejo-runner-operator](https://github.com/duchai
 - **Cancelled jobs stop.** The pod of a cancelled job is deleted; before, the job ran to its end.
 - **A job survives its runner.** When a runner fails before it starts the job, a new one takes the job after about a minute instead of an hour.
 - **Held jobs don't block others.** A job that waits for its `concurrency` group gives its slot to a job that can run.
-- **Repositories share the slots.** A free slot goes to the repository with the fewest runners.
+- **Repositories share the slots.** A free slot goes to the repository with the fewest runners. [Priorities](docs/runnerscaleset.md#priorities) can put some jobs first.
+- **You see why a job waits.** The set's status and the dashboard tell: no free slot, a pod that can't start, a concurrency group, other jobs it needs.
 - **Warm runners come first.** A new job goes to a ready runner before a new pod is started for it.
 - **Images made for ARC work.** `Host` mode uses GitHub's public runner image by default and adds forgejo-runner to any other; [private images](docs/container-modes.md#private-images) need only a Secret reference.
 - **A chart for scale sets**, next to the one for the operator.

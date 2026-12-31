@@ -21,6 +21,11 @@ spec:
   minRunners: 0
   maxRunners: 10
   pollInterval: 10s
+  priorities:                       # which waiting jobs start first; others have 0
+    - priority: 10
+      repositories: ["my-org/web"]
+    - priority: -10                 # needs read:repository
+      events: ["schedule"]
   runnerImage: code.forgejo.org/forgejo/runner:13.3.0
   containerMode: DinD
   dind:

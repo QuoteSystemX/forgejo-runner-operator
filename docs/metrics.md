@@ -36,7 +36,7 @@ With [two replicas](getting-started.md#two-replicas), scrape each pod, as the Se
 
 ## Grafana dashboard
 
-[`dashboards/forgejo-runner-operator.json`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dashboards/forgejo-runner-operator.json) shows the metrics below: scale set sizes against `minRunners` and `maxRunners`, job queue and runner startup times, runner outcomes, Forgejo API health, the job cache, and the controllers' reconcile errors and work queues. Import it in Grafana (*Dashboards → New → Import*) and pick your Prometheus data source. With the Grafana Operator:
+[`dashboards/forgejo-runner-operator.json`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dashboards/forgejo-runner-operator.json) shows the metrics below: scale set sizes against `minRunners` and `maxRunners`, why jobs wait, job queue and runner startup times, runner outcomes, Forgejo API health, the job cache, and the controllers' reconcile errors and work queues. Import it in Grafana (*Dashboards → New → Import*) and pick your Prometheus data source. With the Grafana Operator:
 
 ```yaml
 apiVersion: grafana.integreatly.org/v1beta1
@@ -62,6 +62,7 @@ Labelled by `namespace` and `scaleset`. These series are removed when the scale 
 | Metric | Type | Meaning |
 |---|---|---|
 | `forgejo_runner_operator_scaleset_waiting_jobs` | gauge | Jobs waiting in Forgejo that the set can serve. |
+| `forgejo_runner_operator_scaleset_queued_jobs` | gauge | Jobs that have not started, by [`reason`](runnerscaleset.md#why-a-job-waits). Unlike `waiting_jobs`, it includes those that need other jobs first. |
 | `forgejo_runner_operator_scaleset_runners` | gauge | The set's runners, by `state`: `idle` (started, no job yet) or `running`. |
 | `forgejo_runner_operator_scaleset_min_runners` | gauge | `spec.minRunners`. |
 | `forgejo_runner_operator_scaleset_max_runners` | gauge | `spec.maxRunners`. |

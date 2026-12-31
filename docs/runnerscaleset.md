@@ -30,7 +30,7 @@ spec:
 Every `pollInterval`, the operator asks Forgejo for the scope's active jobs and:
 
 - **Starts one runner per waiting job** it can serve, bound to that job: Forgejo gives the runner that job and no other. The set never runs more than `maxRunners` runners at once. Jobs beyond that wait for a runner to finish.
-- **Shares the slots between repositories.** A free slot goes to the repository with the fewest runners in the set (not counting idle ones that took a job), so one repository with many jobs doesn't keep the others waiting. Within a repository, the oldest job comes first.
+- **Shares the slots between repositories.** A free slot goes to the repository with the fewest runners in the set (not counting idle ones that took a job), so one repository with many jobs doesn't keep the others waiting. Within a repository, the oldest job comes first. [Priorities](#priorities) go before both.
 - **Lets held jobs step aside.** Forgejo reports a job held back by a [concurrency group](https://forgejo.org/docs/latest/user/actions/reference/#concurrency) as waiting too. Its runner uses a slot only while no other job needs it. When more jobs wait than the set has slots, a held job may start later than Forgejo releases it: usually within about a minute, but with many held jobs it can take a minute (or a slow pod start) for each held job without a runner (see [the design](design.md#held-jobs)).
 - **Keeps `minRunners` idle runners** that take any job they can serve. They save the pod start-up time, at the cost of pods waiting around. For its first 5 seconds, a new job is left to an idle runner that is online; if it still waits then, it gets a runner of its own. Each job that other runners in the scope (another set's, say) run with the same labels counts as taking one of this set's idle runners, because Forgejo doesn't tell whose it is; so fewer new jobs, or none, are left to them.
 - **Keeps its labels online.** The set has one permanent entry in Forgejo's runner list, named after the set and its limit, like `linux (max 10)`. The number is `maxRunners`, not what is free right now. The entry has no pod and never takes a job. It is there because Forgejo marks workflows with "No matching online runner with label" when it knows no online runner with their label, which would be the case whenever the set has no runner. The entry reports at the first poll after 20 seconds, so keep `pollInterval` below 30 seconds: with a longer one, the mark can come back for a while. It goes offline when the operator stops or the set isn't `Ready`, so then the mark is right. If you delete it in Forgejo, the operator makes a new one.
@@ -44,6 +44,67 @@ Changing the spec applies to new runners. Idle runners are replaced, and those a
 Deleting a `RunnerScaleSet` deletes its runners and their Forgejo registrations. If you delete it while the operator is stopped, or move it to another Forgejo or scope while the old one can't be reached, its permanent entry stays there as an offline runner; delete that one by hand.
 
 The name of a `RunnerScaleSet` can be at most 46 characters long: runner names are built from it.
+
+## Priorities
+
+By default all jobs are equal. `priorities` says which ones get a free slot first:
+
+```yaml
+spec:
+  priorities:
+    - priority: 100               # deployments from main before everything
+      workflows: ["deploy.yml"]
+      refs: ["main"]
+    - priority: 10                # then the web repository
+      repositories: ["my-org/web"]
+    - priority: -10               # nightly runs last
+      events: ["schedule"]
+```
+
+The first rule that matches a job counts. All fields a rule sets have to match, and one of the values in each is enough; `*` stands for any characters. Jobs that no rule matches have priority 0.
+
+| Field | Matches | Needs |
+|---|---|---|
+| `repositories` | `owner/name` | Forgejo 17, or `Repository` scope |
+| `jobs` | the job's name, as Forgejo shows it | |
+| `workflows` | the workflow's file name | [run details](#run-details) |
+| `events` | what started the workflow, as in its `on`: `push`, `pull_request`, `schedule`, … | [run details](#run-details) |
+| `refs` | the short name of the branch or tag; `#12` for pull request 12 | [run details](#run-details) |
+
+Priorities only order the jobs that wait:
+
+- A running job is never stopped for another one.
+- An idle runner takes the job Forgejo gives it, whatever its priority. For strict priorities, keep `minRunners` at 0.
+- No job waits forever. When jobs of a higher priority take all slots, the oldest of the others gets one once it has waited for 10 minutes, at most once every 10 minutes per set.
+- A job that Forgejo [held back](design.md#held-jobs) is tried again after the others, whatever its priority.
+
+## Why a job waits
+
+`status.queue` lists the first 20 jobs that have not started, in the order they get runners, each with a reason:
+
+```console
+$ kubectl get runnerscaleset linux -o jsonpath='{range .status.queue[*]}{.repository}{"\t"}{.name}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
+my-org/web    test     RunnerStarting      runner linux-5d1c02a7be is starting
+my-org/api    build    MaxRunnersReached   maxRunners is 10 and other jobs go first
+my-org/web    deploy   NeedsOtherJobs      it needs other jobs first: test
+```
+
+| Reason | Meaning |
+|---|---|
+| `RunnerStarting` | The job's runner is being created or is starting. |
+| `RunnerNotStarted` | Something keeps the runner's pod from starting: no node has room, an image can't be pulled. The message is Kubernetes' own. |
+| `RunnerFailed` | The runner failed. The job gets a new one within a minute. |
+| `MaxRunnersReached` | All slots are taken, and other jobs go first. |
+| `HeldByForgejo` | A runner asked for the job and didn't get it, most likely because another run of its [concurrency group](https://forgejo.org/docs/latest/user/actions/reference/#concurrency) is not finished. |
+| `NeedsOtherJobs` | The jobs in its `needs` are not finished. These come last in the list and are not part of `waitingJobs`. Needs [run details](#run-details). |
+
+A run that waits for approval doesn't show up: Forgejo doesn't list its jobs.
+
+## Run details
+
+Which workflow, event and branch a job belongs to, and which jobs need others, is only in Forgejo's list of workflow runs. The operator reads it when the token also has the permission `read:repository` (part of `write:repository`), its owner can see the repository, and Forgejo is version 17 or newer (16 for `Repository` scope). Without it, everything else works as usual: rules with `workflows`, `events` or `refs` match nothing, and `NeedsOtherJobs` is missing.
+
+The condition `RunDetails` tells: `True`, or `False` with the cause, such as `Forbidden`. It appears with the first job. To stay cheap for Forgejo, each run is read once, and once more every 30 seconds while it has jobs that need others.
 
 ## Spec fields
 
@@ -60,6 +121,7 @@ The name of a `RunnerScaleSet` can be at most 46 characters long: runner names a
 | `minRunners` | `0` | Idle runners to keep waiting for work |
 | `maxRunners` | `10` | Most runners (idle and busy) at once |
 | `pollInterval` | `3s` | How often Forgejo is asked for waiting jobs |
+| `priorities` | | Which waiting jobs start first. See [Priorities](#priorities). |
 | `runnerImage` | `code.forgejo.org/forgejo/runner:13.3.0` | forgejo-runner image (12.8 or newer) |
 | `jobImage` | `ghcr.io/actions/actions-runner:2.339.1` | Image that steps run in, `Host` mode only. See [Container modes](container-modes.md#host). |
 | `imagePullSecretRef.name` | | Secret with the login for private images. See [Private images](container-modes.md#private-images). |
@@ -144,7 +206,8 @@ linux   0     10    2         3         1         True    5m
 | `idleRunners` | Runners started that have no job yet |
 | `runningRunners` | Runners running a job |
 | `lastPollTime` | When Forgejo was last polled |
-| `conditions` | `Ready`: Forgejo is reachable and the token works. |
+| `queue` | The first 20 jobs that have not started, and [why](#why-a-job-waits) |
+| `conditions` | `Ready`: Forgejo is reachable and the token works. `RunDetails`: see [Run details](#run-details). |
 
 The same counts are exported as Prometheus [metrics](metrics.md), along with runner startup and job queue times.
 
