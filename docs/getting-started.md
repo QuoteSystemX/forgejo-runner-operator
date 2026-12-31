@@ -4,12 +4,26 @@
 
 ```bash
 helm install forgejo-runner-operator oci://ghcr.io/quotesystemx/forgejo-runner-operator \
-  --namespace forgejo-runner-operator --create-namespace
+  --version X.Y.Z --namespace forgejo-runner-operator --create-namespace
 ```
 
-This fork has no stable release yet. A trial version has to be named: add `--version X.Y.Z-rc.N`, taken from the [tags](https://github.com/QuoteSystemX/forgejo-runner-operator/tags) without the leading `v` (only tags with `-rc` have a published package).
+Take the version from the [tags](https://github.com/QuoteSystemX/forgejo-runner-operator/tags), without the leading `v`. Those with `-rc` are trial versions; until 0.5.0 is out, take the newest of them.
 
 This installs the CRDs and the controller. Chart values are documented in [`dist/chart/values.yaml`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dist/chart/values.yaml).
+
+### Verify the signatures
+
+Every version after 0.5.0-rc.9 is signed by the workflow that built it, without a key to keep. [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3 checks that the image and both charts come from this repository:
+
+```bash
+for artifact in forgejo-runner-operator:vX.Y.Z forgejo-runner-operator:X.Y.Z forgejo-runner-scale-set:X.Y.Z; do
+  cosign verify ghcr.io/quotesystemx/$artifact \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-identity-regexp '^https://github\.com/QuoteSystemX/forgejo-runner-operator/\.github/workflows/release\.yml@refs/(heads/main|tags/v.*)$' || echo "NOT VERIFIED: $artifact"
+done
+```
+
+The tag with a `v` is the image, those without are the charts.
 
 ### Two replicas
 
@@ -65,7 +79,7 @@ Or let Helm create it, one release per set. The values are the fields of `spec`:
 
 ```bash
 helm install linux oci://ghcr.io/quotesystemx/forgejo-runner-scale-set --namespace ci \
-  --version X.Y.Z-rc.N \
+  --version X.Y.Z \
   --set forgejo.url=https://code.example.com \
   --set forgejo.scope.kind=Repository,forgejo.scope.owner=my-org,forgejo.scope.repository=my-repo \
   --set 'labels={k8s:host}'

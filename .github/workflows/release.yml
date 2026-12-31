@@ -37,6 +37,7 @@ jobs:
     permissions:
       contents: write
       packages: write
+      id-token: write # the signatures name this workflow
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -101,7 +102,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
       - name: Build and push Docker image
+        id: image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
@@ -113,6 +118,11 @@ jobs:
             ${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.TAG }}
             ${{ github.event_name != 'push' && format('{0}:latest', env.IMAGE_NAME) || '' }}
       
+      - name: Sign the image
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: cosign sign --yes "$IMAGE_NAME@$DIGEST"
+
       - name: Update Helm chart versions
         env:
           TAG: ${{ steps.vars.outputs.TAG }}
@@ -136,13 +146,15 @@ jobs:
         run: |
           helm package dist/chart dist/scale-set-chart
       
-      - name: Push Helm chart to GHCR (OCI)
+      - name: Push and sign the Helm charts
         env:
           TAG: ${{ steps.vars.outputs.TAG }}
         run: |
+          set -o pipefail
           helm registry login $REGISTRY -u ${{ github.actor }} --password ${{ secrets.GITHUB_TOKEN }}
           for chart in $CHART_NAME forgejo-runner-scale-set; do
-            helm push $chart-${TAG#v}.tgz oci://$REGISTRY/$OWNER
+            helm push $chart-${TAG#v}.tgz oci://$REGISTRY/$OWNER 2>&1 | tee push.log
+            cosign sign --yes "$REGISTRY/$OWNER/$chart@$(awk '/^Digest:/ {print $2}' push.log)"
           done
       
       # Tag through the Releases API, not `git push`: a pushed tag whose commits
