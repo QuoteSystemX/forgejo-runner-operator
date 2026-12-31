@@ -4,7 +4,7 @@
 
 A Kubernetes operator that runs [Forgejo Actions](https://forgejo.org/docs/latest/user/actions/) jobs in ephemeral pods, one fresh pod per job, inspired by GitHub's [actions-runner-controller](https://github.com/actions/actions-runner-controller) (ARC).
 
-> **Status: early development.** Tested with Forgejo 15 and 17, and CI runs jobs on a real Forgejo 17. There are only trial versions so far, and the API is `v1alpha1` and may still change.
+> **Status: early development.** Tested with Forgejo 15 and 17, and CI runs jobs on a real Forgejo 17. The API is `v1alpha1` and may still change.
 
 **Documentation: [docs/](docs/index.md)** · [Getting started](docs/getting-started.md) · [Examples](docs/examples.md)
 
@@ -20,11 +20,11 @@ A Kubernetes operator that runs [Forgejo Actions](https://forgejo.org/docs/lates
 
 ## Install
 
-Requires Forgejo >= 15.0 and Kubernetes >= 1.29. Take the version from the [tags](https://github.com/QuoteSystemX/forgejo-runner-operator/tags), without the leading `v`; only those with `-rc` have a published package.
+Requires Forgejo >= 15.0 and Kubernetes >= 1.29. Take the version from the [tags](https://github.com/QuoteSystemX/forgejo-runner-operator/tags), without the leading `v`; until 0.5.0 is out, take the newest `-rc`. Images and charts after 0.5.0-rc.9 are [signed](docs/getting-started.md#verify-the-signatures).
 
 ```bash
 helm install forgejo-runner-operator oci://ghcr.io/quotesystemx/forgejo-runner-operator \
-  --version X.Y.Z-rc.N --namespace forgejo-runner-operator --create-namespace
+  --version X.Y.Z --namespace forgejo-runner-operator --create-namespace
 ```
 
 Then add runners. The token must belong to an owner of the organization and have the `write:organization` permission ([other scopes](docs/getting-started.md#create-a-forgejo-token)):
@@ -34,7 +34,7 @@ kubectl create namespace forgejo-runners
 kubectl -n forgejo-runners create secret generic forgejo-token --from-literal=token=<token>
 
 helm install linux oci://ghcr.io/quotesystemx/forgejo-runner-scale-set \
-  --version X.Y.Z-rc.N --namespace forgejo-runners \
+  --version X.Y.Z --namespace forgejo-runners \
   --set forgejo.url=https://code.example.com \
   --set forgejo.scope.kind=Organization,forgejo.scope.owner=my-org \
   --set 'labels={linux:host}'

@@ -34,7 +34,7 @@ kubectl -n forgejo-runners create secret generic forgejo-token --from-literal=to
 cd examples/scale-sets
 for set in linux linux-big linux-docker; do
   helm upgrade --install $set oci://ghcr.io/quotesystemx/forgejo-runner-scale-set \
-    --version X.Y.Z-rc.N --namespace forgejo-runners -f common.yaml -f $set.yaml
+    --version X.Y.Z --namespace forgejo-runners -f common.yaml -f $set.yaml
 done
 ```
 
