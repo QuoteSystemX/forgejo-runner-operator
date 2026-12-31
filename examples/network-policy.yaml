@@ -39,7 +39,7 @@ spec:
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: forgejo-runner-operator
+              kubernetes.io/metadata.name: forgejo-runner-operator-system
           podSelector:
             matchLabels:
               app.kubernetes.io/component: cache-server

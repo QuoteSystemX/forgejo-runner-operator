@@ -166,6 +166,4 @@ jobs:
           TAG: ${{ steps.vars.outputs.TAG }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          NOTES=docs/releases/$TAG.md
-          [ -f "$NOTES" ] || NOTES=/dev/null
-          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file "$NOTES" --generate-notes
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes

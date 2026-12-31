@@ -48,5 +48,5 @@ If the operator is also installed from the chart in that cluster, scale its depl
 - PR titles follow [Conventional Commits](https://www.conventionalcommits.org/) and always name the scope: `type(scope): what changed`, for example `fix(controller): ...`. One subject per PR. PRs are squash-merged, and the title decides the next release's version bump: `feat` bumps the minor version, `!` or `BREAKING CHANGE` the major, anything else the patch.
 - The description follows the [template](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/.github/PULL_REQUEST_TEMPLATE.md). A PR opened through the API does not get it by itself: copy its headings.
 - Every pull request needs the maintainer's review.
-- Releases are cut by hand: run the *Build and Release* workflow. It publishes from `main` only. Text for the release goes into `docs/releases/vX.Y.Z.md` before that; GitHub's list of changes is added below it.
+- Releases are cut by hand: run the *Build and Release* workflow. It publishes from `main` only.
 - For a trial, push a tag `vX.Y.Z-rc.N` on a commit of `main`: the workflow publishes the image and the chart under that version, without a release and without moving `latest`.

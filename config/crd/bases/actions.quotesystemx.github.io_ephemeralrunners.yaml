@@ -403,7 +403,8 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               failures:
-                description: Failures counts failed attempts to create the pod.
+                description: Failures records pod start failures, to back off and
+                  give up.
                 format: int32
                 type: integer
               message:

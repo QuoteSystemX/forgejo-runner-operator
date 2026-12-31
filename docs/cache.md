@@ -20,7 +20,7 @@ Jobs never get the S3 keys and don't talk to S3. Without a cache server, caching
 Create a bucket and keys for it. The keys need `s3:ListBucket` on the bucket, and on its objects `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListMultipartUploadParts` and `s3:AbortMultipartUpload`. Put them into a Secret next to the operator:
 
 ```bash
-kubectl -n forgejo-runner-operator create secret generic cache-s3 \
+kubectl -n forgejo-runner-operator-system create secret generic cache-s3 \
   --from-literal=AWS_ACCESS_KEY_ID=<id> --from-literal=AWS_SECRET_ACCESS_KEY=<key>
 ```
 

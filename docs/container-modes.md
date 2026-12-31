@@ -149,4 +149,4 @@ The Secret must be of type `kubernetes.io/dockerconfigjson`, which this command 
 
 ## Not supported (yet)
 
-- **One pod per job container** (ARC's "kubernetes mode"). forgejo-runner has an experimental plug-in interface for this since 13.1, which the operator doesn't use yet.
+- **One pod per job container** (ARC's "kubernetes mode"). forgejo-runner has no hook for this. Upstream is discussing a backend plug-in interface.

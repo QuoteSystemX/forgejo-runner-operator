@@ -104,7 +104,7 @@ type EphemeralRunnerStatus struct {
 	// +optional
 	PodName string `json:"podName,omitempty"`
 
-	// Failures counts failed attempts to create the pod.
+	// Failures records pod start failures, to back off and give up.
 	// +optional
 	Failures int32 `json:"failures,omitempty"`
 

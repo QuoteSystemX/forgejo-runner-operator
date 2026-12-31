@@ -97,7 +97,7 @@ const (
 	// or, with dind.rootless, user namespaces.
 	ContainerModeDinD ContainerMode = "DinD"
 	// ContainerModeHost runs job steps directly in the runner container
-	// (labels with the "host" scheme). No privileges; the job image must
+	// (labels with the "host" scheme). No privileges; the runner image must
 	// carry the tools the jobs need.
 	ContainerModeHost ContainerMode = "Host"
 )
@@ -247,7 +247,7 @@ type RunnerScaleSetStatus struct {
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// Conditions: Ready (Forgejo reachable and the token works).
+	// Conditions: Ready (Forgejo reachable and the token works) and Degraded.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
