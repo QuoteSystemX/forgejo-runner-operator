@@ -573,5 +573,6 @@ func (r *EphemeralRunnerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.Pod{}).
 		Owns(&corev1.Secret{}).
 		Named("ephemeralrunner").
+		WithOptions(concurrently).
 		Complete(r)
 }

@@ -466,5 +466,6 @@ func (r *RunnerScaleSetReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Owns(&actionsv1alpha1.EphemeralRunner{}).
 		Named("runnerscaleset").
+		WithOptions(concurrently).
 		Complete(r)
 }

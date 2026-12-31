@@ -170,6 +170,16 @@ phases are in the cluster, and a new leader starts as after a restart. The leade
 gives up the Lease when it is stopped, so a planned takeover takes about 2
 seconds. After a crash the Lease has to run out first (15 seconds).
 
+### Load
+
+Each controller has 10 workers, and one object is never handled by two at once. A call to a
+silent Forgejo holds its worker for up to 30 seconds, so a few sets or runners on such a
+Forgejo don't hold up the rest, but many of them still can.
+
+Measured with one replica and Forgejo on the same 4 CPUs: 100 jobs of 5 seconds on
+`maxRunners: 30` finish in 47 seconds, and the operator uses 3.4 CPU seconds and
+62 MiB. The limit is then Forgejo and the node, not the operator.
+
 ### Memory
 
 The manager's cache holds only objects with the scale-set label, so memory
