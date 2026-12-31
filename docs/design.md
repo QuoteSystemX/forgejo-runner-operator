@@ -200,19 +200,31 @@ swept.
 
 ### Cache
 
-With `spec.cache`, the scale set controller runs forgejo-runner's own
-`cache-server` (a Deployment of one, since the server keeps its index in an
-embedded database), on a PVC, behind a Service and a NetworkPolicy that admits
-only the set's runner pods. It generates a secret once and stores it in a
-Secret.
+`manager cache-server` serves `actions/cache` to the runners of all scale sets
+and keeps the entries in S3. ARC has no such part because GitHub's own service
+does this. It is our own server because forgejo-runner's needs a disk and an
+embedded database, so it would be one pod with one volume. It runs in a pod of
+its own, next to the operator but not in its process: jobs send it whatever
+they like, and the operator may read Secrets and create pods. The pod has no
+Kubernetes token.
 
 Runners keep running their cache proxy, which job containers talk to. Pointed
 at the server with `cache.external_server`, the proxy signs every request with
-the repository of the job (an HMAC keyed by the shared secret), and the server
-scopes entries by repository. Pull request runs write under their own
-isolation key. The EphemeralRunner controller writes the server's URL into the
-runner's config, and the secret into the runner's credentials Secret, read
-through `secret_url: file:`.
+the repository of the job (an HMAC keyed by a shared secret). Pull request runs
+write under their own isolation key.
+
+The secret differs per tenant, a namespace and a Forgejo URL. It is an HMAC of
+the tenant's name under one key, which only the operator and the server hold,
+so the server needs no list of tenants. The runner's URL names its tenant in a
+query parameter, which the proxy keeps. The EphemeralRunner controller takes
+the tenant from the runner's own namespace, not from a setting, and puts the
+secret into the runner's credentials Secret, read through `secret_url: file:`.
+
+The server has no index and nothing in memory. An entry's object name holds the
+repository, the scope (shared or one pull request), the version and the key, so
+the prefix match that `restore-keys` asks for is a listing in S3. Uploads map to
+S3 multipart uploads, a chunk's part number being its offset in units of 5 MiB.
+Any replica can take the next chunk, and a restart loses nothing.
 
 In `Host` mode job steps run in the runner's container as its user, so neither
 a file nor the runner's memory may show them the secret:
@@ -227,13 +239,7 @@ a file nor the runner's memory may show them the secret:
   does a node with `fs.suid_dumpable=1`.
 
 The runner reference (`spec.cache` on the EphemeralRunner) is part of the
-template hash only when set, so turning the cache on replaces idle runners,
-and sets without a cache keep their hash. Objects are rewritten only when the
-hash of their desired spec changes, so polling doesn't produce writes.
-
-Tested in a cluster: a second run in a new pod restored the first run's entry,
-a request with a forged signature was refused, and a pod outside the set could
-not connect.
+template hash only when set, so turning the cache on replaces idle runners.
 
 ## Container modes
 
@@ -282,7 +288,7 @@ not connect.
   and whether a site administrator's token works at every scope.
 - **Many scale sets on one instance.** Each set polls separately. If that
   gets chatty, share one poll per (url, scope, token) and fan out.
-- **Image caches.** `actions/cache` is covered (see Cache above), but per-pod
+- **Image caches.** `actions/cache` is covered (see [Cache](#cache)), but per-pod
   DinD still pulls every job image from scratch, at best from a mirror
   (`dind.registryMirrors`, Docker Hub only). Open: a pull-through cache for
   other registries, and a registry-backed BuildKit cache for builds. A shared PVC for

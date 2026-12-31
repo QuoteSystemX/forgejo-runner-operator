@@ -3,17 +3,33 @@ jobs:
   native:
     runs-on: native
     steps:
-      # Nothing is saved, so a cache server that accepts the runner says 204.
-      - run: |
-          code=$(curl -s -o /dev/null -w '%{http_code}' "${ACTIONS_CACHE_URL}_apis/artifactcache/cache?keys=k&version=v")
-          echo "the cache answers $code"
-          test "$code" = 204
+      - run: head -c 40M /dev/urandom >cached && sha256sum cached >cached.sha256
+      - uses: https://github.com/actions/cache/save@v4
+        with:
+          key: e2e-1
+          path: |
+            cached
+            cached.sha256
       # The network policy.
       - run: |
           getent hosts kubernetes.default.svc.cluster.local
           ! curl -sk -m 5 -o /dev/null https://kubernetes.default.svc.cluster.local
       # The operator changes hands while this job runs.
       - run: sleep 30
+  # Another pod, in Docker.
+  restore:
+    needs: native
+    runs-on: docker-node
+    steps:
+      - uses: https://github.com/actions/cache/restore@v4
+        with:
+          key: none
+          restore-keys: e2e-
+          fail-on-cache-miss: true
+          path: |
+            cached
+            cached.sha256
+      - run: sha256sum -c cached.sha256
   docker:
     runs-on: docker
     steps:

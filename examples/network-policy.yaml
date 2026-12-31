@@ -1,4 +1,4 @@
-# Jobs reach DNS, Forgejo, the cache servers of the scale sets and the internet, and nothing else in the cluster or on
+# Jobs reach DNS, Forgejo, the cache server of the operator and the internet, and nothing else in the cluster or on
 # the private network around it. Nothing reaches the jobs. Covers every runner pod in the namespace.
 # See docs/network-policy.md for what it cannot stop.
 apiVersion: networking.k8s.io/v1
@@ -35,12 +35,14 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: forgejo
-    # Cache servers of the scale sets.
+    # The cache server next to the operator.
     - to:
-        - podSelector:
-            matchExpressions:
-              - key: actions.quotesystemx.github.io/cache-server
-                operator: Exists
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: forgejo-runner-operator-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: cache-server
       ports:
         - protocol: TCP
           port: 4000

@@ -5,9 +5,6 @@ labels: ["linux:host"]
 minRunners: 1
 maxRunners: 10
 
-cache:
-  size: 20Gi
-
 template:
   spec:
     containers:

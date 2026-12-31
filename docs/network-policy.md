@@ -10,7 +10,7 @@ It covers every runner pod in its namespace, of all scale sets, and the containe
 
 - the DNS of the cluster (change this rule if yours is not CoreDNS in `kube-system`, or if you use NodeLocal DNSCache)
 - Forgejo
-- the [cache servers](runnerscaleset.md#cache) of the scale sets
+- the [cache server](cache.md) of the operator
 - the internet
 
 Everything else is closed, and nothing can connect to a runner. The cluster's network has to enforce policies: k3s, Calico and Cilium do, plain flannel does not. Try it from a job:

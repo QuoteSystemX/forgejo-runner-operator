@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -49,8 +50,7 @@ var _ = Describe("Manager", Ordered, func() {
 	var controllerPodName string
 
 	// Before running the tests, set up the environment by creating the namespace,
-	// enforce the restricted security policy to the namespace, installing CRDs,
-	// and deploying the controller.
+	// enforce the restricted security policy to the namespace, and installing the chart.
 	BeforeAll(func() {
 		By("creating manager namespace")
 		cmd := exec.Command("kubectl", "create", "ns", namespace)
@@ -63,30 +63,35 @@ var _ = Describe("Manager", Ordered, func() {
 		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to label namespace with restricted policy")
 
-		By("installing CRDs")
-		cmd = exec.Command("make", "install")
+		By("creating the S3 keys of the cache server")
+		cmd = exec.Command("kubectl", "create", "secret", "generic", "cache-s3", "-n", namespace,
+			"--from-literal=AWS_ACCESS_KEY_ID=e2e-access", "--from-literal=AWS_SECRET_ACCESS_KEY=e2e-secret")
 		_, err = utils.Run(cmd)
-		Expect(err).NotTo(HaveOccurred(), "Failed to install CRDs")
+		Expect(err).NotTo(HaveOccurred(), "Failed to create the S3 keys")
 
-		By("deploying the controller-manager")
-		cmd = exec.Command("make", "deploy", fmt.Sprintf("IMG=%s", projectImage))
+		By("installing the chart")
+		repository, tag, _ := strings.Cut(projectImage, ":")
+		cmd = exec.Command("helm", "install", "operator", "dist/chart", "-n", namespace,
+			"--set", "crd.keep=false",
+			"--set", "controllerManager.container.image.repository="+repository,
+			"--set", "controllerManager.container.image.tag="+tag,
+			"--set", "cache.enable=true",
+			"--set", "cache.s3.endpoint=http://s3."+runnersNamespace+":9000",
+			"--set", "cache.s3.bucket=ci-cache",
+			"--set", "cache.s3.secretName=cache-s3")
 		_, err = utils.Run(cmd)
-		Expect(err).NotTo(HaveOccurred(), "Failed to deploy the controller-manager")
+		Expect(err).NotTo(HaveOccurred(), "Failed to install the chart")
 	})
 
-	// After all tests have been executed, clean up by undeploying the controller, uninstalling CRDs,
-	// and deleting the namespace.
+	// After all tests have been executed, clean up by uninstalling the chart and deleting
+	// the namespace.
 	AfterAll(func() {
 		By("cleaning up the curl pod for metrics")
 		cmd := exec.Command("kubectl", "delete", "pod", "curl-metrics", "-n", namespace)
 		_, _ = utils.Run(cmd)
 
-		By("undeploying the controller-manager")
-		cmd = exec.Command("make", "undeploy")
-		_, _ = utils.Run(cmd)
-
-		By("uninstalling CRDs")
-		cmd = exec.Command("make", "uninstall")
+		By("uninstalling the chart")
+		cmd = exec.Command("helm", "uninstall", "operator", "-n", namespace)
 		_, _ = utils.Run(cmd)
 
 		By("removing manager namespace")

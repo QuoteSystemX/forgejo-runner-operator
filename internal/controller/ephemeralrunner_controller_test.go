@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	actionsv1alpha1 "github.com/duchaineo1/forgejo-runner-operator/api/v1alpha1"
+	"github.com/duchaineo1/forgejo-runner-operator/internal/cacheserver"
 )
 
 var _ = Describe("EphemeralRunner controller", func() {
@@ -99,7 +100,10 @@ var _ = Describe("EphemeralRunner controller", func() {
 			StringData: map[string]string{"token": "test-token"},
 		})).To(Succeed())
 
-		reconciler = &EphemeralRunnerReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		reconciler = &EphemeralRunnerReconciler{
+			Client: k8sClient, Scheme: k8sClient.Scheme(),
+			CacheKeySecret: client.ObjectKey{Namespace: namespace, Name: "cache-key"},
+		}
 	})
 
 	It("registers an ephemeral runner, stores its credentials and starts a pod bound to the job", func() {
@@ -138,43 +142,34 @@ var _ = Describe("EphemeralRunner controller", func() {
 		Expect(cmd).NotTo(ContainSubstring("token-1"), "the token must not be in the pod spec")
 	})
 
-	It("gives a runner the shared cache settings and secret", func() {
-		Expect(k8sClient.Create(ctx, &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "linux-cache", Namespace: namespace},
-			StringData: map[string]string{CacheSecretKey: "shared-secret"},
-		})).To(Succeed())
+	It("gives a runner the cache settings and its namespace's secret", func() {
 		er := newRunner("linux-cached", "handle-1")
-		er.Spec.Config = "runner:\n  timeout: 1h\n"
-		er.Spec.Cache = &actionsv1alpha1.RunnerCacheRef{
-			URL:       "http://linux-cache." + namespace + ".svc:4000",
-			SecretRef: actionsv1alpha1.SecretKeyRef{Name: "linux-cache", Key: CacheSecretKey},
-		}
+		er.Spec.Cache = testCacheRef
 		Expect(k8sClient.Create(ctx, er)).To(Succeed())
 
 		_, err := reconcileRunner(er)
 		Expect(err).NotTo(HaveOccurred())
 
+		key := &corev1.Secret{}
+		Expect(k8sClient.Get(ctx, reconciler.CacheKeySecret, key)).To(Succeed(), "the key is created when missing")
+		Expect(key.Data[CacheKeySecretKey]).To(HaveLen(64))
+		want := cacheserver.TenantSecret(key.Data[CacheKeySecretKey], cacheserver.TenantOf(namespace, er.Spec.Forgejo.URL))
+
 		secret := &corev1.Secret{}
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(er), secret)).To(Succeed())
-		Expect(string(secret.Data[SecretKeyCacheSecret])).To(Equal("shared-secret"))
+		Expect(string(secret.Data[SecretKeyCacheSecret])).To(Equal(want))
 		config := string(secret.Data[SecretKeyConfig])
-		Expect(config).To(ContainSubstring("external_server: http://linux-cache." + namespace + ".svc:4000"))
-		Expect(config).To(ContainSubstring("secret_url: file:/run/forgejo-runner/cache-secret"))
-		Expect(config).To(ContainSubstring("timeout: 1h"))
-		Expect(config).NotTo(ContainSubstring("shared-secret"), "the secret is read from a file, not written in the config")
+		Expect(config).To(ContainSubstring("external_server: " + testCacheRef.URL + "?tenant=" + namespace + "-"))
+		Expect(config).NotTo(ContainSubstring(want), "the secret is read from a file, not written in the config")
+
+		again, err := EnsureCacheKey(ctx, k8sClient, reconciler.CacheKeySecret)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again).To(Equal(key.Data[CacheKeySecretKey]), "the key stays")
 	})
 
-	It("fails without registering when the config can't take the cache settings", func() {
-		Expect(k8sClient.Create(ctx, &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "linux-cache", Namespace: namespace},
-			StringData: map[string]string{CacheSecretKey: "shared-secret"},
-		})).To(Succeed())
+	It("fails without registering when the config isn't YAML", func() {
 		er := newRunner("linux-badcfg", "")
 		er.Spec.Config = "runner: [unclosed"
-		er.Spec.Cache = &actionsv1alpha1.RunnerCacheRef{
-			URL:       "http://linux-cache:4000",
-			SecretRef: actionsv1alpha1.SecretKeyRef{Name: "linux-cache", Key: CacheSecretKey},
-		}
 		Expect(k8sClient.Create(ctx, er)).To(Succeed())
 
 		_, err := reconcileRunner(er)
@@ -186,16 +181,16 @@ var _ = Describe("EphemeralRunner controller", func() {
 		Expect(registered).To(BeFalse())
 	})
 
-	It("waits for the cache Secret without registering", func() {
-		er := newRunner("linux-nocache", "")
-		er.Spec.Cache = &actionsv1alpha1.RunnerCacheRef{
-			URL:       "http://linux-cache:4000",
-			SecretRef: actionsv1alpha1.SecretKeyRef{Name: "linux-cache", Key: CacheSecretKey},
-		}
+	It("does not register a runner without a usable cache key", func() {
+		Expect(k8sClient.Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: reconciler.CacheKeySecret.Name, Namespace: namespace},
+		})).To(Succeed())
+		er := newRunner("linux-nokey", "")
+		er.Spec.Cache = testCacheRef
 		Expect(k8sClient.Create(ctx, er)).To(Succeed())
 
 		_, err := reconcileRunner(er)
-		Expect(err).To(MatchError(ContainSubstring(`reading cache Secret "linux-cache"`)))
+		Expect(err).To(MatchError(ContainSubstring("has no key")))
 		Expect(get(er).Status.Phase).To(Equal(actionsv1alpha1.EphemeralRunnerPending))
 		_, registered := fake.runner(1)
 		Expect(registered).To(BeFalse())

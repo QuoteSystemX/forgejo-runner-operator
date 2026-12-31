@@ -128,7 +128,7 @@ jobs:
 
 It builds for amd64; for arm64 nodes add `platforms` and QEMU. Then set `jobImage` to the new tag. The `ENV` line puts the image's Node.js on the `PATH`, which only `Host` mode does by itself, so in `DinD` mode the same image works in a label: `native:docker://ghcr.io/my-org/runner:<tag>`.
 
-Because every job gets a fresh pod, host mode does not share state between jobs either, except through a [cache](runnerscaleset.md#cache).
+Because every job gets a fresh pod, host mode does not share state between jobs either, except through a [cache](cache.md).
 
 ## Private images
 
@@ -145,7 +145,7 @@ spec:
     name: registry-login
 ```
 
-The Secret must be of type `kubernetes.io/dockerconfigjson`, which this command creates. In `DinD` mode runner pods don't start without it; in `Host` mode only pulling a private image fails. The pod's events say why. Kubernetes uses it for the images of the pod and of the cache server. In `DinD` mode the runner also uses it for the images that labels and workflows name, so any workflow the set serves can run an image this login opens: give it read access only. Steps don't see the login itself, with the same exceptions as for the [cache secret](runnerscaleset.md#cache) in `DinD` mode.
+The Secret must be of type `kubernetes.io/dockerconfigjson`, which this command creates. In `DinD` mode runner pods don't start without it; in `Host` mode only pulling a private image fails. The pod's events say why. Kubernetes uses it for the images of the pod. In `DinD` mode the runner also uses it for the images that labels and workflows name, so any workflow the set serves can run an image this login opens: give it read access only. Steps don't see the login itself, with the same exceptions as for the [cache secret](cache.md#who-sees-what) in `DinD` mode.
 
 ## Not supported (yet)
 

@@ -6,11 +6,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -42,22 +39,9 @@ var _ = Describe("Manager cache", func() {
 		}
 		objects := func(name string) []client.Object {
 			podSpec := corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Image: "i"}}}
-			app := map[string]string{"app": name}
 			return []client.Object{
 				&corev1.Pod{ObjectMeta: meta(name), Spec: podSpec},
 				&corev1.Secret{ObjectMeta: meta(name)},
-				&corev1.Service{ObjectMeta: meta(name), Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 80}}}},
-				&corev1.PersistentVolumeClaim{ObjectMeta: meta(name), Spec: corev1.PersistentVolumeClaimSpec{
-					AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-					Resources: corev1.VolumeResourceRequirements{
-						Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
-					},
-				}},
-				&appsv1.Deployment{ObjectMeta: meta(name), Spec: appsv1.DeploymentSpec{
-					Selector: &metav1.LabelSelector{MatchLabels: app},
-					Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: app}, Spec: podSpec},
-				}},
-				&networkingv1.NetworkPolicy{ObjectMeta: meta(name)},
 			}
 		}
 		for _, name := range []string{"own", "foreign"} {

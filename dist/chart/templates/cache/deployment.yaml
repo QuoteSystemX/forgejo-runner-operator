@@ -1,0 +1,80 @@
+{{- if .Values.cache.enable }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forgejo-runner-operator-cache
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "chart.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cache-server
+spec:
+  replicas: {{ .Values.cache.replicas }}
+  selector:
+    matchLabels:
+      {{- include "chart.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: cache-server
+  template:
+    metadata:
+      labels:
+        {{- include "chart.labels" . | nindent 8 }}
+        app.kubernetes.io/component: cache-server
+    spec:
+      {{- with .Values.controllerManager.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # Jobs talk to this pod, so it has no access to the Kubernetes API.
+      serviceAccountName: forgejo-runner-operator-cache
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.controllerManager.securityContext | nindent 8 }}
+      # Running transfers get 25 seconds.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: cache-server
+          image: {{ .Values.controllerManager.container.image.repository }}:{{ .Values.controllerManager.container.image.tag | default .Chart.AppVersion }}
+          {{- with .Values.controllerManager.container.imagePullPolicy }}
+          imagePullPolicy: {{ . }}
+          {{- end }}
+          command:
+            - /manager
+            - cache-server
+          args:
+            - --key-file=/cache-key/key
+            - --s3-endpoint={{ required "cache.s3.endpoint is required" .Values.cache.s3.endpoint }}
+            - --s3-region={{ .Values.cache.s3.region }}
+            - --s3-bucket={{ required "cache.s3.bucket is required" .Values.cache.s3.bucket }}
+            - --s3-prefix={{ .Values.cache.s3.prefix }}
+            - --max-age={{ .Values.cache.maxAge }}
+            - --max-repository-size={{ .Values.cache.maxRepositorySize }}
+          {{- with .Values.cache.s3.secretName }}
+          envFrom:
+            - secretRef:
+                name: {{ . }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 4000
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.cache.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.controllerManager.container.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: key
+              mountPath: /cache-key
+              readOnly: true
+      volumes:
+        # The operator creates it when it starts.
+        - name: key
+          secret:
+            secretName: forgejo-runner-operator-cache-key
+{{- end }}

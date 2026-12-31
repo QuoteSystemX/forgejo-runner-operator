@@ -69,11 +69,6 @@ The name of a `RunnerScaleSet` can be at most 46 characters long: runner names a
 | `dind.registryMirrors` | | URLs of pull-through caches for Docker Hub images. See [Image cache](container-modes.md#image-cache). |
 | `dind.resources` | | Resources of the dind sidecar |
 | `config` | | A forgejo-runner [config file](#runner-config) |
-| `cache` | off | A shared cache server for `actions/cache`. See [Cache](#cache). |
-| `cache.size` | `10Gi` | Size of the cache volume |
-| `cache.storageClassName` | cluster default | Storage class of the cache volume |
-| `cache.resources` | | Resources of the cache server |
-| `cache.nodeSelector`, `cache.tolerations` | | Scheduling of the cache server pod |
 | `template` | | Pod template merged into every runner pod. See [Pod template](#pod-template). |
 
 ## Labels
@@ -104,40 +99,7 @@ Keep `runner.report_interval` under 10 seconds (the default is 1): Forgejo takes
 
 Leave out the `server` section: the operator gives each runner its connection settings on the command line. Run `forgejo-runner generate-config` for every option.
 
-## Cache
-
-Each runner pod lives for one job, so without help `actions/cache` (and the actions built on it, such as `setup-go` or `setup-node` with caching on) finds nothing to restore. With `cache` set, the operator runs a cache server for the scale set, on a volume that outlives the runners:
-
-```yaml
-spec:
-  cache:
-    size: 20Gi
-```
-
-`cache: {}` turns it on with the defaults. The operator creates, all named `<scale set>-cache`:
-
-- a Deployment running forgejo-runner's own `cache-server`, from `runnerImage`, as one replica
-- a PersistentVolumeClaim of `cache.size`
-- a Service, and a NetworkPolicy that admits only the scale set's runner pods
-- a Secret holding the secret shared by the server and the runners
-
-Each runner signs its cache requests with the shared secret and the repository the job belongs to. The server keeps entries apart per repository, and runs from pull requests cannot overwrite the entries their base branch uses.
-
-That separation holds as long as a job can't read the secret, which depends on the [container mode](container-modes.md):
-
-- `DinD`: steps run in their own container, and the secret stays in the runner's. That doesn't hold for a `name:host` label, whose steps run next to the runner, nor, unless [`dind.rootless`](container-modes.md#rootless) is set, for jobs that get the Docker socket or `container.privileged`: these can break out to the node.
-- `Host`: steps run next to the runner, but the secret's file is gone before the runner starts, and Linux keeps steps out of the runner's memory. That doesn't hold if the [pod template](#pod-template) runs the runner container as root, as privileged, or with `SYS_PTRACE`.
-
-Up to 0.5.0-rc.4, steps of a `Host` set could read the secret, and runners already waiting at the upgrade still show it to their one job. If such a set may have run code you don't trust, start over with a new secret and an empty cache: remove `cache` from the scale set, wait until its `linux-cache` objects are deleted, and set it again. That replaces idle runners; those with a job miss the cache.
-
-Things to know:
-
-- **Eviction is by age only.** The server removes entries unused for 7 days, or created more than 30 days ago. It has no size limit: when the volume is full, saving fails (a warning in the job, which goes on) until entries expire. Size the volume for a week of caches, or grow it: raising `cache.size` expands the volume if its storage class allows expansion.
-- **One server per scale set**, shared by every repository the set serves.
-- **Turning it off deletes the cache objects**, the volume and its entries included. So does deleting the scale set.
-- The `CacheReady` [condition](#status) says whether the server is available. Runners don't wait for it: while it is down, restoring misses and saving warns.
-
-Settings in a [`config`](#runner-config) `cache` section are kept, except `external_server` and the secret, which the operator sets.
+A `cache` section replaces the [cache server](cache.md) of the operator for this set.
 
 ## Pod template
 
@@ -180,7 +142,7 @@ linux   0     10    2         3         1         True    5m
 | `idleRunners` | Runners started that have no job yet |
 | `runningRunners` | Runners running a job |
 | `lastPollTime` | When Forgejo was last polled |
-| `conditions` | `Ready`: Forgejo is reachable and the token works. `CacheReady` (with a [cache](#cache) only): the cache server is available. |
+| `conditions` | `Ready`: Forgejo is reachable and the token works. |
 
 The same counts are exported as Prometheus [metrics](metrics.md), along with runner startup and job queue times.
 
@@ -191,6 +153,5 @@ The same counts are exported as Prometheus [metrics](metrics.md), along with run
 | `actions.quotesystemx.github.io/scale-set` | name of the RunnerScaleSet |
 | `actions.quotesystemx.github.io/ephemeral-runner` | name of the EphemeralRunner |
 | `actions.quotesystemx.github.io/template-hash` | hash of the settings the runner was built from |
-| `actions.quotesystemx.github.io/cache-server` | name of the RunnerScaleSet, on its cache server pod |
 
 EphemeralRunners created for a job also carry the annotation `actions.quotesystemx.github.io/job-first-seen`: when the scale set first saw the job waiting, used for the `job_queue_seconds` [metric](metrics.md).

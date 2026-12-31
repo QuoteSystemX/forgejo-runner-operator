@@ -2,7 +2,6 @@ package controller
 
 import (
 	"fmt"
-	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -374,15 +373,6 @@ func makeRootless(c *corev1.Container) {
 	c.Command = []string{"sh", "-ec", rootlessDinDScript, "sh"}
 	c.Args = append(c.Args, "--rootless")
 	c.SecurityContext.RunAsUser = ptr.To[int64](0)
-}
-
-// runnerConfig is the forgejo-runner config file: the user's, if any.
-// Connection settings come from flags, so the file must not hold any.
-func runnerConfig(er *actionsv1alpha1.EphemeralRunner) string {
-	if strings.TrimSpace(er.Spec.Config) == "" {
-		return "log:\n  level: info\n"
-	}
-	return er.Spec.Config
 }
 
 func findRunnerContainer(cs []corev1.Container) *corev1.Container {

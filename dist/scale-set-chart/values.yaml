@@ -36,10 +36,6 @@ containerMode: Host
 # imagePullSecretRef:
 #   name: registry-login
 
-# Shared actions/cache server.
-# cache:
-#   size: 10Gi
-
 # Pod settings: resources of the container "runner", node selection and so on.
 # template:
 #   spec:

@@ -17,20 +17,25 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"flag"
 	"os"
+	"strings"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
@@ -54,6 +59,14 @@ func init() {
 
 // nolint:gocyclo
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "cache-server" {
+		if err := runCacheServer(ctrl.SetupSignalHandler(), os.Args[2:]); err != nil {
+			setupLog.Error(err, "cache server")
+			os.Exit(1)
+		}
+		return
+	}
+
 	var metricsAddr string
 	var metricsCertPath, metricsCertName, metricsCertKey string
 	var webhookCertPath, webhookCertName, webhookCertKey string
@@ -61,6 +74,7 @@ func main() {
 	var probeAddr string
 	var secureMetrics bool
 	var enableHTTP2 bool
+	var cacheServerURL, cacheKeySecret string
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -79,6 +93,10 @@ func main() {
 	flag.StringVar(&metricsCertKey, "metrics-cert-key", "tls.key", "The name of the metrics server key file.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
+	flag.StringVar(&cacheServerURL, "cache-server-url", "",
+		"The URL of the actions/cache server all runners use. Leave empty for none.")
+	flag.StringVar(&cacheKeySecret, "cache-key-secret", "",
+		"The <namespace>/<name> of the Secret with the cache server's key. It is created when missing.")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -177,17 +195,37 @@ func main() {
 		os.Exit(1)
 	}
 
+	cacheKeyNamespace, cacheKeyName, _ := strings.Cut(cacheKeySecret, "/")
+	cacheKey := types.NamespacedName{Namespace: cacheKeyNamespace, Name: cacheKeyName}
+	if cacheServerURL != "" {
+		if cacheKey.Name == "" {
+			setupLog.Error(nil, "--cache-server-url needs --cache-key-secret=<namespace>/<name>")
+			os.Exit(1)
+		}
+		// At once, not with the first runner: the cache server's pod waits for it.
+		if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+			_, err := controller.EnsureCacheKey(ctx, mgr.GetClient(), cacheKey)
+			// A runner of a set that is there already may have been faster.
+			return client.IgnoreAlreadyExists(err)
+		})); err != nil {
+			setupLog.Error(err, "unable to set up the cache key")
+			os.Exit(1)
+		}
+	}
+
 	if err := (&controller.RunnerScaleSetReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		CacheServerURL: cacheServerURL,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "RunnerScaleSet")
 		os.Exit(1)
 	}
 	if err := (&controller.EphemeralRunnerReconciler{
-		Client:   mgr.GetClient(),
-		Scheme:   mgr.GetScheme(),
-		Recorder: mgr.GetEventRecorder("ephemeralrunner-controller"),
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Recorder:       mgr.GetEventRecorder("ephemeralrunner-controller"),
+		CacheKeySecret: cacheKey,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "EphemeralRunner")
 		os.Exit(1)
