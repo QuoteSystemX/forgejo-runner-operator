@@ -97,7 +97,7 @@ const (
 	// or, with dind.rootless, user namespaces.
 	ContainerModeDinD ContainerMode = "DinD"
 	// ContainerModeHost runs job steps directly in the runner container
-	// (labels with the "host" scheme). No privileges; the runner image must
+	// (labels with the "host" scheme). No privileges; the job image must
 	// carry the tools the jobs need.
 	ContainerModeHost ContainerMode = "Host"
 )
