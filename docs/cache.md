@@ -42,6 +42,7 @@ cache:
 | `cache.s3.bucket` | required | The bucket. The server does not create it. |
 | `cache.s3.prefix` | | Where in the bucket entries are kept |
 | `cache.s3.secretName` | | Secret with the keys. Without it, the pod uses its cloud identity, which you bind through `cache.serviceAccount.annotations`. |
+| `cache.s3.caConfigMap` | | ConfigMap next to the operator with the CA certificates of the S3 server, for one behind a private CA. Any key, PEM. Trusted on top of the system CAs, and read when the pod starts. |
 | `cache.maxAge` | `168h` | Entries nobody restored for this long are removed |
 | `cache.maxRepositorySize` | `10Gi` | How much one repository may keep, and so the size of its largest entry |
 | `cache.replicas` | `1` | The server keeps nothing in memory, so more replicas can share the bucket |
@@ -75,5 +76,5 @@ Once an hour the server removes entries not restored for `maxAge`, entries repla
 - **Entries come in chunks of at least 5 MiB.** `actions/cache` sends 32 MiB, unless `upload-chunk-size` says otherwise.
 - **An upload can leave parts in the bucket** if the server is killed just as it begins. If your S3 server doesn't remove such parts by itself, give the bucket a lifecycle rule that aborts incomplete multipart uploads after a day.
 - **Release candidates up to v0.5.0-rc.8** ran a cache server for each scale set, turned on by `spec.cache`. Take that out of your scale sets before you upgrade, or delete the objects named `<scale set>-cache` by hand: the operator no longer knows them.
-- **S3 behind a private CA** is not supported yet.
+- **Its [metrics](metrics.md#job-cache)** tell how often jobs find an entry, how much the bucket holds and whether S3 fails.
 - **Deleting the chart** leaves the entries in the bucket and the key's Secret.

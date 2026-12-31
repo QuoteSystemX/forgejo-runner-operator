@@ -57,7 +57,9 @@ func runnerSpecs() {
 
 	It("should run jobs from Forgejo", func() {
 		By("starting Forgejo and S3")
-		kubectl("apply", "-f", "test/e2e/testdata/forgejo.yaml", "-f", "test/e2e/testdata/s3.yaml")
+		kubectl("apply", "-f", "test/e2e/testdata/forgejo.yaml")
+		kubectl("create", "secret", "tls", "s3-tls", "--cert="+s3CertDir+"/tls.crt", "--key="+s3CertDir+"/tls.key")
+		kubectl("apply", "-f", "test/e2e/testdata/s3.yaml")
 		kubectl("wait", "--for=condition=Ready", "pod/forgejo", "--timeout=5m")
 
 		forgejo := func(args ...string) string {

@@ -72,12 +72,13 @@ type Options struct {
 	Log         logr.Logger
 }
 
-// Server is the cache server. It keeps nothing in memory, so several replicas
-// can serve one bucket.
+// Server is the cache server. It keeps no entries in memory, so several
+// replicas can serve one bucket.
 type Server struct {
-	opts  Options
-	store *store
-	now   func() time.Time
+	opts    Options
+	store   *store
+	metrics *metrics
+	now     func() time.Time
 }
 
 // New returns a Server. It does not talk to S3 yet.
@@ -92,7 +93,7 @@ func New(o Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{opts: o, store: s, now: time.Now}, nil
+	return &Server{opts: o, store: s, metrics: newMetrics(), now: time.Now}, nil
 }
 
 // Sweep removes expired entries every hour until ctx ends.
@@ -100,12 +101,8 @@ func (s *Server) Sweep(ctx context.Context) {
 	t := time.NewTicker(sweepInterval)
 	defer t.Stop()
 	for {
-		removed, err := s.store.sweep(ctx, s.opts.MaxAge, s.opts.MaxRepoSize, s.now())
-		if err != nil && ctx.Err() == nil {
+		if err := s.sweep(ctx); err != nil && ctx.Err() == nil {
 			s.opts.Log.Error(err, "removing old cache entries")
-		}
-		if removed > 0 {
-			s.opts.Log.Info("removed old cache entries", "count", removed)
 		}
 		select {
 		case <-ctx.Done():
@@ -115,22 +112,39 @@ func (s *Server) Sweep(ctx context.Context) {
 	}
 }
 
+func (s *Server) sweep(ctx context.Context) error {
+	res, err := s.store.sweep(ctx, s.opts.MaxAge, s.opts.MaxRepoSize, s.now())
+	if res == nil {
+		return err
+	}
+	if res.removed > 0 {
+		s.opts.Log.Info("removed old cache entries", "count", res.removed)
+	}
+	s.metrics.removed.Add(float64(res.removed))
+	s.metrics.entries.Set(float64(res.kept))
+	s.metrics.size.Set(float64(res.size))
+	return err
+}
+
 // Handler serves the protocol, /healthz and /readyz.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(http.ResponseWriter, *http.Request) {})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.store.ready(r.Context()); err != nil {
+			s.metrics.ready.Set(0)
 			s.opts.Log.Error(err, "S3 is not usable")
 			http.Error(w, "S3 is not usable, see the log", http.StatusServiceUnavailable)
+			return
 		}
+		s.metrics.ready.Set(1)
 	})
-	mux.Handle("GET "+apiBase+"/cache", s.signed(s.find))
-	mux.Handle("POST "+apiBase+"/caches", s.signed(s.reserve))
-	mux.Handle("PATCH "+apiBase+"/caches/{id}", s.signed(s.upload))
-	mux.Handle("POST "+apiBase+"/caches/{id}", s.signed(s.commit))
-	mux.Handle("GET "+apiBase+"/artifacts/{entry}", s.signed(s.download))
-	mux.Handle("POST "+apiBase+"/clean", s.signed(func(w http.ResponseWriter, _ *http.Request, _ *caller) error {
+	mux.Handle("GET "+apiBase+"/cache", s.signed("find", s.find))
+	mux.Handle("POST "+apiBase+"/caches", s.signed("reserve", s.reserve))
+	mux.Handle("PATCH "+apiBase+"/caches/{id}", s.signed("upload", s.upload))
+	mux.Handle("POST "+apiBase+"/caches/{id}", s.signed("commit", s.commit))
+	mux.Handle("GET "+apiBase+"/artifacts/{entry}", s.signed("download", s.download))
+	mux.Handle("POST "+apiBase+"/clean", s.signed("clean", func(w http.ResponseWriter, _ *http.Request, _ *caller) error {
 		return reply(w, http.StatusOK, struct{}{})
 	}))
 	return mux
@@ -151,15 +165,25 @@ type httpError struct {
 
 func (e *httpError) Error() string { return e.msg }
 
-func (s *Server) signed(h func(http.ResponseWriter, *http.Request, *caller) error) http.Handler {
+// errCutOff says that S3 failed after the answer to the client had begun.
+var errCutOff = errors.New("the entry was cut off")
+
+func (s *Server) signed(operation string, h func(http.ResponseWriter, *http.Request, *caller) error) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		result := resultOK
+		defer func() { s.metrics.requests.WithLabelValues(operation, result).Inc() }()
 		c, err := s.authenticate(r)
 		if err == nil {
 			err = h(w, r, c)
 		}
-		if err == nil || r.Context().Err() != nil {
+		if r.Context().Err() != nil {
+			result = resultCanceled
 			return
 		}
+		if err == nil {
+			return
+		}
+		result = resultRefused
 		var known *httpError
 		switch {
 		case errors.As(err, &known):
@@ -168,8 +192,12 @@ func (s *Server) signed(h func(http.ResponseWriter, *http.Request, *caller) erro
 		case errors.Is(err, errIncomplete):
 			known = &httpError{http.StatusBadRequest, err.Error()}
 		default:
+			result = resultFailed
 			known = &httpError{http.StatusInternalServerError, "the cache storage failed"}
 			s.opts.Log.Error(err, "request failed", "method", r.Method, "path", r.URL.Path)
+			if errors.Is(err, errCutOff) {
+				return
+			}
 		}
 		_ = reply(w, known.code, map[string]string{"message": known.msg})
 	})
@@ -245,15 +273,22 @@ func (s *Server) find(w http.ResponseWriter, r *http.Request, c *caller) error {
 				s.opts.Log.Error(err, "recording the use of a cache entry", "entry", e.name)
 			}
 			group, _, _ := parseEntry(e.name)
+			found := keyFromPath(strings.TrimPrefix(group, dir))
+			if found == keys[0] {
+				s.metrics.lookups.WithLabelValues(lookupHit).Inc()
+			} else {
+				s.metrics.lookups.WithLabelValues(lookupPartial).Inc()
+			}
 			return reply(w, http.StatusOK, map[string]string{
 				"result":   "hit",
-				"cacheKey": keyFromPath(strings.TrimPrefix(group, dir)),
+				"cacheKey": found,
 				// The proxy only passes on paths it knows, for a run it knows.
 				"archiveLocation": fmt.Sprintf("%s/%s%s/artifacts/%s", r.Header.Get("Forgejo-Cache-Host"),
 					r.Header.Get("Forgejo-Cache-RunId"), apiBase, base64.RawURLEncoding.EncodeToString([]byte(e.name))),
 			})
 		}
 	}
+	s.metrics.lookups.WithLabelValues(lookupMiss).Inc()
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -387,6 +422,7 @@ func (s *Server) commit(w http.ResponseWriter, r *http.Request, c *caller) error
 		}
 		return err
 	}
+	s.metrics.saved.Add(float64(req.Size))
 	if err := s.store.remove(r.Context(), name); err != nil {
 		// The entry is there; the sweep removes the record.
 		s.opts.Log.Error(err, "removing the record of a finished upload")
@@ -413,6 +449,33 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request, c *caller) err
 	}
 	defer func() { _ = o.Close() }()
 	w.Header().Set("Content-Type", "application/octet-stream")
-	http.ServeContent(w, r, "", info.LastModified, o)
+	// ServeContent reads several ranges in a goroutine that can outlive it.
+	// A server may ignore the header.
+	if strings.Contains(r.Header.Get("Range"), ",") {
+		r.Header.Del("Range")
+	}
+	body := &storedBody{ReadSeeker: o}
+	http.ServeContent(w, r, "", info.LastModified, body)
+	s.metrics.restored.Add(float64(body.read))
+	if body.err != nil {
+		return fmt.Errorf("%w: %w", errCutOff, body.err)
+	}
 	return nil
+}
+
+// storedBody reads an entry for ServeContent, which does not tell what became
+// of it.
+type storedBody struct {
+	io.ReadSeeker
+	read int64
+	err  error
+}
+
+func (b *storedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadSeeker.Read(p)
+	b.read += int64(n)
+	if err != nil && err != io.EOF {
+		b.err = err
+	}
+	return n, err
 }

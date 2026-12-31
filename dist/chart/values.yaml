@@ -68,6 +68,9 @@ cache:
     # Secret in this namespace with the keys AWS_ACCESS_KEY_ID and
     # AWS_SECRET_ACCESS_KEY. Leave empty to use the cloud's role for the pod.
     secretName: ""
+    # ConfigMap in this namespace with the CA certificates (PEM) of an S3
+    # server behind a private CA.
+    caConfigMap: ""
   # Entries nobody restored for this long are removed.
   maxAge: 168h
   # How much one repository may keep. The least recently used entries go first.
@@ -105,7 +108,7 @@ crd:
 metrics:
   enable: true
 
-# [PROMETHEUS]: To enable a ServiceMonitor to export metrics to Prometheus set true
+# [PROMETHEUS]: To enable ServiceMonitors to export metrics to Prometheus set true
 prometheus:
   enable: false
 

@@ -22,7 +22,7 @@ spec:
     - name: s3
       image: versity/versitygw:v1.0.20
       # A directory is a bucket.
-      command: ["sh", "-c", "mkdir -p /data/ci-cache && exec versitygw --port :9000 --health /health posix /data"]
+      command: ["sh", "-c", "mkdir -p /data/ci-cache && exec versitygw --port :9000 --cert /tls/tls.crt --key /tls/tls.key --health /health posix /data"]
       env:
         - name: ROOT_ACCESS_KEY
           value: e2e-access
@@ -32,9 +32,15 @@ spec:
         httpGet:
           path: /health
           port: 9000
+          scheme: HTTPS
       volumeMounts:
         - name: data
           mountPath: /data
+        - name: tls
+          mountPath: /tls
   volumes:
     - name: data
       emptyDir: {}
+    - name: tls
+      secret:
+        secretName: s3-tls

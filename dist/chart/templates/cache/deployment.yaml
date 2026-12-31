@@ -52,9 +52,17 @@ spec:
             - secretRef:
                 name: {{ . }}
           {{- end }}
+          {{- if .Values.cache.s3.caConfigMap }}
+          env:
+            # Go trusts these on top of the image's CAs.
+            - name: SSL_CERT_DIR
+              value: /s3-ca
+          {{- end }}
           ports:
             - name: http
               containerPort: 4000
+            - name: metrics
+              containerPort: 8080
           livenessProbe:
             httpGet:
               path: /healthz
@@ -72,9 +80,19 @@ spec:
             - name: key
               mountPath: /cache-key
               readOnly: true
+            {{- if .Values.cache.s3.caConfigMap }}
+            - name: s3-ca
+              mountPath: /s3-ca
+              readOnly: true
+            {{- end }}
       volumes:
         # The operator creates it when it starts.
         - name: key
           secret:
             secretName: forgejo-runner-operator-cache-key
+        {{- with .Values.cache.s3.caConfigMap }}
+        - name: s3-ca
+          configMap:
+            name: {{ . }}
+        {{- end }}
 {{- end }}

@@ -40,6 +40,9 @@ const namespace = "forgejo-runner-operator-system"
 // serviceAccountName created for the project
 const serviceAccountName = "forgejo-runner-operator-controller-manager"
 
+// s3CertDir holds the certificate of the S3 server.
+var s3CertDir string
+
 // metricsServiceName is the name of the metrics service of the project
 const metricsServiceName = "forgejo-runner-operator-controller-manager-metrics-service"
 
@@ -69,6 +72,18 @@ var _ = Describe("Manager", Ordered, func() {
 		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to create the S3 keys")
 
+		By("creating the certificate of the S3 server, which no public CA signed")
+		s3CertDir = GinkgoT().TempDir()
+		cmd = exec.Command("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+			"-subj", "/CN=s3", "-addext", "subjectAltName=DNS:s3."+runnersNamespace,
+			"-keyout", s3CertDir+"/tls.key", "-out", s3CertDir+"/tls.crt")
+		_, err = utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "Failed to create the S3 certificate")
+		cmd = exec.Command("kubectl", "create", "configmap", "s3-ca", "-n", namespace,
+			"--from-file=ca.crt="+s3CertDir+"/tls.crt")
+		_, err = utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "Failed to create the S3 CA")
+
 		By("installing the chart")
 		repository, tag, _ := strings.Cut(projectImage, ":")
 		cmd = exec.Command("helm", "install", "operator", "dist/chart", "-n", namespace,
@@ -76,9 +91,10 @@ var _ = Describe("Manager", Ordered, func() {
 			"--set", "controllerManager.container.image.repository="+repository,
 			"--set", "controllerManager.container.image.tag="+tag,
 			"--set", "cache.enable=true",
-			"--set", "cache.s3.endpoint=http://s3."+runnersNamespace+":9000",
+			"--set", "cache.s3.endpoint=https://s3."+runnersNamespace+":9000",
 			"--set", "cache.s3.bucket=ci-cache",
-			"--set", "cache.s3.secretName=cache-s3")
+			"--set", "cache.s3.secretName=cache-s3",
+			"--set", "cache.s3.caConfigMap=s3-ca")
 		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to install the chart")
 	})
