@@ -122,7 +122,7 @@ func (p *scalePlan) explainQueue(
 			reason, message = reasonHeldByForgejo, "Forgejo did not hand it out when it was last tried, "+
 				"most likely because of its concurrency group; other jobs use the runners"
 		default:
-			reason, message = reasonMaxRunnersReached, fmt.Sprintf("the scale set has all its %d runners (maxRunners)", maxRunners)
+			reason, message = reasonMaxRunnersReached, fmt.Sprintf("the scale set has all of its runners (maxRunners: %d)", maxRunners)
 		}
 		p.Reasons[reason]++
 		explained[j.Handle] = [2]string{reason, message}

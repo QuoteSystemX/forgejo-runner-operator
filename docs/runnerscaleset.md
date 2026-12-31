@@ -85,7 +85,7 @@ Priorities only order the jobs that wait:
 ```console
 $ kubectl get runnerscaleset linux -o jsonpath='{range .status.queue[*]}{.repository}{"\t"}{.name}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
 my-org/web    test     RunnerStarting      runner linux-5d1c02a7be is starting
-my-org/api    build    MaxRunnersReached   the scale set has all its 10 runners (maxRunners)
+my-org/api    build    MaxRunnersReached   the scale set has all of its runners (maxRunners: 10)
 my-org/web    deploy   NeedsOtherJobs      it needs other jobs first: test
 ```
 
