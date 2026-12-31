@@ -21,10 +21,10 @@ spec:
   minRunners: 0
   maxRunners: 10
   pollInterval: 10s
-  priorities:                       # which waiting jobs start first; others have 0
+  priorities:                       # which waiting jobs start first; needs Forgejo 17
     - priority: 10
       repositories: ["my-org/web"]
-    - priority: -10                 # needs read:repository
+    - priority: -10                 # also needs read:repository
       events: ["schedule"]
   podStartTimeout: 15m              # waiting for a node and pulling images
   runnerImage: code.forgejo.org/forgejo/runner:13.3.0
