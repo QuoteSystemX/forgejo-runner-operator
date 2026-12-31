@@ -101,7 +101,7 @@ var _ = Describe("EphemeralRunner controller", func() {
 		})).To(Succeed())
 
 		reconciler = &EphemeralRunnerReconciler{
-			Client: k8sClient, Scheme: k8sClient.Scheme(),
+			Client: k8sClient, APIReader: k8sClient, Scheme: k8sClient.Scheme(),
 			CacheKeySecret: client.ObjectKey{Namespace: namespace, Name: "cache-key"},
 		}
 	})
@@ -276,6 +276,18 @@ var _ = Describe("EphemeralRunner controller", func() {
 		_, err = reconcileRunner(er)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(get(er).Status.Reason).To(Equal("PodDeleted"))
+	})
+
+	It("keeps a runner whose pod the cache doesn't have yet", func() {
+		er := newRunner("linux-stale1", "handle-15")
+		Expect(k8sClient.Create(ctx, er)).To(Succeed())
+		_, err := reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+
+		reconciler.Client = podlessClient{k8sClient}
+		_, err = reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(get(er).Status.Phase).To(Equal(actionsv1alpha1.EphemeralRunnerRegistered))
 	})
 
 	It("finishes the runner when Forgejo removed it while its pod still runs", func() {
@@ -502,3 +514,13 @@ var _ = Describe("EphemeralRunner controller", func() {
 		Expect(got.Status.Conditions).To(ContainElement(HaveField("Type", "Degraded")))
 	})
 })
+
+// podlessClient is a cache that has no pods yet.
+type podlessClient struct{ client.Client }
+
+func (c podlessClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if _, ok := obj.(*corev1.Pod); ok {
+		return apierrors.NewNotFound(corev1.Resource("pods"), key.Name)
+	}
+	return c.Client.Get(ctx, key, obj, opts...)
+}

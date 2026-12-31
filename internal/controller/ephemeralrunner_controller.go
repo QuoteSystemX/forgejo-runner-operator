@@ -84,8 +84,10 @@ const (
 // EphemeralRunner, runs its pod, and tracks it until the job is done.
 type EphemeralRunnerReconciler struct {
 	client.Client
-	Scheme   *runtime.Scheme
-	Recorder events.EventRecorder
+	// APIReader reads past the cache.
+	APIReader client.Reader
+	Scheme    *runtime.Scheme
+	Recorder  events.EventRecorder
 	// NewForgejoClient defaults to NewForgejoClient.
 	NewForgejoClient ForgejoClientFactory
 	// CacheKeySecret holds the key of the cache server.
@@ -143,7 +145,7 @@ func (r *EphemeralRunnerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	}
 
 	var pod corev1.Pod
-	err = r.Get(ctx, client.ObjectKeyFromObject(&er), &pod)
+	err = r.getPod(ctx, &er, &pod)
 	switch {
 	case apierrors.IsNotFound(err) && er.Status.PodName != "":
 		// We created it and it is gone before finishing: someone deleted it,
@@ -428,6 +430,18 @@ func (r *EphemeralRunnerReconciler) recordRegistration(
 	er.Status.Message = "registered in Forgejo"
 	meta.RemoveStatusCondition(&er.Status.Conditions, "Degraded")
 	return r.Status().Update(ctx, er)
+}
+
+// getPod reads the runner's pod. The cache may not have a new pod yet, so only
+// the API server can say that a pod we created is gone.
+func (r *EphemeralRunnerReconciler) getPod(
+	ctx context.Context, er *actionsv1alpha1.EphemeralRunner, pod *corev1.Pod,
+) error {
+	err := r.Get(ctx, client.ObjectKeyFromObject(er), pod)
+	if apierrors.IsNotFound(err) && er.Status.PodName != "" {
+		return r.APIReader.Get(ctx, client.ObjectKeyFromObject(er), pod)
+	}
+	return err
 }
 
 func (r *EphemeralRunnerReconciler) createPod(ctx context.Context, er *actionsv1alpha1.EphemeralRunner, uuid string) error {
