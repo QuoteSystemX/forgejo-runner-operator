@@ -19,7 +19,7 @@ COPY . .
 # Build
 # TARGETOS/TARGETARCH are set by BuildKit from --platform (or the host's platform
 # when none is given), so the binary always matches the image it ships in.
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o manager cmd/main.go
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o manager ./cmd
 
 # Use distroless as minimal base image to package the manager binary
 # Refer to https://github.com/GoogleContainerTools/distroless for more details

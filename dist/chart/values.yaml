@@ -53,6 +53,35 @@ controllerManager:
   terminationGracePeriodSeconds: 10
   serviceAccountName: forgejo-runner-operator-controller-manager
 
+# [CACHE]: One actions/cache server for all runners. It runs next to the
+# operator and keeps everything in an S3 bucket. See docs/cache.md.
+cache:
+  enable: false
+  s3:
+    # URL of the S3 server, such as https://s3.eu-central-1.amazonaws.com
+    endpoint: ""
+    region: ""
+    # The bucket must exist.
+    bucket: ""
+    # Where in the bucket entries are kept, to share it with something else.
+    prefix: ""
+    # Secret in this namespace with the keys AWS_ACCESS_KEY_ID and
+    # AWS_SECRET_ACCESS_KEY. Leave empty to use the cloud's role for the pod.
+    secretName: ""
+  # Entries nobody restored for this long are removed.
+  maxAge: 168h
+  # How much one repository may keep. The least recently used entries go first.
+  maxRepositorySize: 10Gi
+  replicas: 1
+  resources:
+    limits:
+      memory: 256Mi
+    requests:
+      cpu: 10m
+      memory: 64Mi
+  serviceAccount:
+    annotations: {}
+
 # [RBAC]: To enable RBAC (Permissions) configurations
 rbac:
   enable: true

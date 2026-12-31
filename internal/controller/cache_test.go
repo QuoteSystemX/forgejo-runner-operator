@@ -24,72 +24,81 @@ import (
 	"strings"
 	"testing"
 
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
 	actionsv1alpha1 "github.com/duchaineo1/forgejo-runner-operator/api/v1alpha1"
 )
 
-var testCacheRef = &actionsv1alpha1.RunnerCacheRef{
-	URL:       "http://linux-cache.ci.svc:4000",
-	SecretRef: actionsv1alpha1.SecretKeyRef{Name: "linux-cache", Key: CacheSecretKey},
-}
+var testCacheRef = &actionsv1alpha1.RunnerCacheRef{URL: "http://cache.operator.svc:4000"}
 
-func parseConfig(t *testing.T, s string) map[string]any {
-	t.Helper()
-	out := map[string]any{}
-	if err := yaml.Unmarshal([]byte(s), &out); err != nil {
-		t.Fatalf("output is not YAML: %v\n%s", err, s)
+func TestRunnerCacheRef(t *testing.T) {
+	const server = "http://cache.operator.svc:4000"
+	for config, want := range map[string]bool{
+		"":                             true,
+		"runner:\n  timeout: 3h\n":     true,
+		"cache:\n  enabled: false\n":   false,
+		"cache:\n  proxy_port: 4001\n": false,
+		"runner: [unclosed":            false,
+	} {
+		ref := runnerCacheRef(server, &actionsv1alpha1.RunnerTemplate{Config: config})
+		if (ref != nil) != want {
+			t.Errorf("config %q uses the cache server: %v, want %v", config, ref != nil, want)
+		}
 	}
-	return out
+	if runnerCacheRef("", &actionsv1alpha1.RunnerTemplate{}) != nil {
+		t.Error("there is no cache server to use")
+	}
 }
 
-func TestRunnerConfigWithCache(t *testing.T) {
-	t.Run("no user config", func(t *testing.T) {
-		out, err := runnerConfigWithCache("", testCacheRef, "/run/x")
+func TestRunnerConfig(t *testing.T) {
+	config := func(user string, ref *actionsv1alpha1.RunnerCacheRef) (map[string]any, error) {
+		er := testRunner()
+		er.Namespace = "ci"
+		er.Spec.Config, er.Spec.Cache = user, ref
+		out, err := runnerConfig(er)
 		if err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
-		cache := parseConfig(t, out)["cache"].(map[string]any)
-		if cache["enabled"] != true || cache["external_server"] != testCacheRef.URL ||
-			cache["secret_url"] != "file:/run/x" {
-			t.Errorf("cache section = %v", cache)
+		cfg := map[string]any{}
+		if err := yaml.Unmarshal([]byte(out), &cfg); err != nil {
+			t.Fatalf("output is not YAML: %v\n%s", err, out)
 		}
-		if _, ok := parseConfig(t, out)["log"]; !ok {
-			t.Errorf("log section missing:\n%s", out)
-		}
-	})
+		return cfg, nil
+	}
 
-	t.Run("keeps the user's settings, but not their secret", func(t *testing.T) {
-		in := "runner:\n  timeout: 3h\ncontainer:\n  privileged: true\n" +
-			"cache:\n  proxy_port: 4001\n  secret: mine\n  external_server: http://elsewhere/\nlog:\n  level: debug\n"
-		out, err := runnerConfigWithCache(in, testCacheRef, "/run/x")
-		if err != nil {
-			t.Fatal(err)
-		}
-		cfg := parseConfig(t, out)
-		if cfg["runner"].(map[string]any)["timeout"] != "3h" || cfg["container"].(map[string]any)["privileged"] != true {
-			t.Errorf("user settings lost:\n%s", out)
-		}
-		if cfg["log"].(map[string]any)["level"] != "debug" {
-			t.Errorf("user log level lost:\n%s", out)
-		}
-		cache := cfg["cache"].(map[string]any)
-		if _, ok := cache["secret"]; ok {
-			t.Errorf("user secret kept: secret and secret_url are mutually exclusive")
-		}
-		if cache["external_server"] != testCacheRef.URL || cache["proxy_port"] != float64(4001) {
-			t.Errorf("cache section = %v", cache)
-		}
-	})
+	cfg, err := config("runner:\n  timeout: 3h\nlog:\n  level: debug\n", testCacheRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg["runner"].(map[string]any)["timeout"] != "3h" || cfg["log"].(map[string]any)["level"] != "debug" {
+		t.Errorf("user settings lost: %v", cfg)
+	}
+	cache := cfg["cache"].(map[string]any)
+	server, _ := cache["external_server"].(string)
+	if cache["enabled"] != true || !strings.HasPrefix(server, "http://cache.operator.svc:4000?tenant=ci-") ||
+		cache["secret_url"] != "file:/run/forgejo-runner/cache-secret" {
+		t.Errorf("cache section = %v", cache)
+	}
 
-	t.Run("rejects a config that isn't YAML", func(t *testing.T) {
-		_, err := runnerConfigWithCache("runner: [unclosed", testCacheRef, "/run/x")
-		if !errors.Is(err, errInvalidConfig) {
-			t.Fatalf("err = %v, want errInvalidConfig", err)
-		}
-	})
+	cfg, err = config("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg["cache"].(map[string]any)["enabled"] != false || cfg["log"] == nil {
+		t.Errorf("without a cache server the runner must not start its own: %v", cfg)
+	}
+
+	cfg, err = config("cache:\n  external_server: http://elsewhere/\n", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if own := cfg["cache"].(map[string]any); len(own) != 1 || own["external_server"] != "http://elsewhere/" {
+		t.Errorf("the user's cache section changed: %v", own)
+	}
+
+	if _, err = config("runner: [unclosed", nil); !errors.Is(err, errInvalidConfig) {
+		t.Errorf("err = %v, want errInvalidConfig", err)
+	}
 }
 
 func TestTemplateHashWithCache(t *testing.T) {
@@ -101,66 +110,5 @@ func TestTemplateHashWithCache(t *testing.T) {
 	}
 	if templateHash(tmpl, nil) == templateHash(tmpl, testCacheRef) {
 		t.Error("turning the cache on must change the hash, so idle runners pick it up")
-	}
-}
-
-func TestCacheObjects(t *testing.T) {
-	rss := &actionsv1alpha1.RunnerScaleSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "linux", Namespace: "ci"},
-		Spec: actionsv1alpha1.RunnerScaleSetSpec{
-			RunnerTemplate: actionsv1alpha1.RunnerTemplate{
-				RunnerImage:        "runner:13",
-				ImagePullSecretRef: &corev1.LocalObjectReference{Name: "registry"},
-			},
-			Cache: &actionsv1alpha1.CacheConfig{
-				NodeSelector: map[string]string{"kubernetes.io/hostname": "worker"},
-			},
-		},
-	}
-
-	if ref := runnerCacheRef(rss); ref.URL != "http://linux-cache.ci.svc:4000" || ref.SecretRef.Name != "linux-cache" {
-		t.Errorf("runnerCacheRef = %+v", ref)
-	}
-	if got := cachePVC(rss).Spec.Resources.Requests[corev1.ResourceStorage]; got.String() != "10Gi" {
-		t.Errorf("default size = %s, want 10Gi", got.String())
-	}
-
-	dep := cacheDeployment(rss)
-	if dep.Spec.Strategy.Type != "Recreate" || *dep.Spec.Replicas != 1 {
-		t.Error("the cache server must be a single Recreate replica: its index is a single-writer database")
-	}
-	pod := dep.Spec.Template.Spec
-	if pod.NodeSelector["kubernetes.io/hostname"] != "worker" {
-		t.Errorf("nodeSelector not applied: %v", pod.NodeSelector)
-	}
-	if len(pod.ImagePullSecrets) != 1 || pod.ImagePullSecrets[0].Name != "registry" {
-		t.Errorf("imagePullSecrets = %v", pod.ImagePullSecrets)
-	}
-	c := pod.Containers[0]
-	if c.Image != "runner:13" {
-		t.Errorf("image = %s", c.Image)
-	}
-	cmd := strings.Join(c.Command, " ")
-	if cmd != "forgejo-runner --config /run/forgejo-cache/config.yaml cache-server --dir /cache --port 4000" {
-		t.Errorf("command = %s", cmd)
-	}
-	if strings.Contains(cmd, "--secret") {
-		t.Error("the secret must come from the config file, not the command line")
-	}
-
-	secret, err := newCacheSecret()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(secret[CacheSecretKey]) != 64 {
-		t.Errorf("secret length = %d, want 64 hex characters", len(secret[CacheSecretKey]))
-	}
-	if !strings.Contains(string(secret[cacheConfigKey]), "secret_url: file:/run/forgejo-cache/secret") {
-		t.Errorf("config = %s", secret[cacheConfigKey])
-	}
-
-	from := cacheNetworkPolicy(rss).Spec.Ingress[0].From[0].PodSelector
-	if from.MatchLabels[LabelScaleSet] != "linux" || from.MatchExpressions[0].Key != LabelEphemeralRunner {
-		t.Errorf("the policy must admit only the set's runner pods: %+v", from)
 	}
 }

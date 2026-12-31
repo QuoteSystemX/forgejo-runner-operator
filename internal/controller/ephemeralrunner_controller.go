@@ -36,6 +36,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	actionsv1alpha1 "github.com/duchaineo1/forgejo-runner-operator/api/v1alpha1"
+	"github.com/duchaineo1/forgejo-runner-operator/internal/cacheserver"
 	"github.com/duchaineo1/forgejo-runner-operator/internal/forgejo"
 )
 
@@ -73,6 +74,8 @@ type EphemeralRunnerReconciler struct {
 	Recorder events.EventRecorder
 	// NewForgejoClient defaults to NewForgejoClient.
 	NewForgejoClient ForgejoClientFactory
+	// CacheKeySecret holds the key of the cache server.
+	CacheKeySecret types.NamespacedName
 }
 
 // +kubebuilder:rbac:groups=actions.quotesystemx.github.io,resources=ephemeralrunners,verbs=get;list;watch;create;update;patch;delete
@@ -295,28 +298,20 @@ func (r *EphemeralRunnerReconciler) ensureRegistration(
 	return reg.UUID, r.recordRegistration(ctx, er, reg.ID, reg.UUID)
 }
 
-// runnerFiles returns the runner's config file and, when it uses a shared
-// cache, the secret it signs cache requests with.
+// runnerFiles returns the runner's config file and, when it uses the cache
+// server, the secret it signs cache requests with.
 func (r *EphemeralRunnerReconciler) runnerFiles(
 	ctx context.Context, er *actionsv1alpha1.EphemeralRunner,
 ) (string, []byte, error) {
-	if er.Spec.Cache == nil {
-		return runnerConfig(er), nil, nil
+	config, err := runnerConfig(er)
+	if err != nil || er.Spec.Cache == nil {
+		return config, nil, err
 	}
-	ref := er.Spec.Cache.SecretRef
-	var s corev1.Secret
-	if err := r.Get(ctx, types.NamespacedName{Namespace: er.Namespace, Name: ref.Name}, &s); err != nil {
-		return "", nil, fmt.Errorf("reading cache Secret %q: %w", ref.Name, err)
-	}
-	cacheSecret := s.Data[ref.Key]
-	if len(cacheSecret) == 0 {
-		return "", nil, fmt.Errorf("cache Secret %q has no key %q", ref.Name, ref.Key)
-	}
-	config, err := runnerConfigWithCache(er.Spec.Config, er.Spec.Cache, cacheSecretPath(er))
+	key, err := EnsureCacheKey(ctx, r.Client, r.CacheKeySecret)
 	if err != nil {
 		return "", nil, err
 	}
-	return config, cacheSecret, nil
+	return config, []byte(cacheserver.TenantSecret(key, cacheTenant(er))), nil
 }
 
 func (r *EphemeralRunnerReconciler) recordRegistration(

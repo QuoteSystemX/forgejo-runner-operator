@@ -47,6 +47,10 @@ spec:
             {{- range .Values.controllerManager.container.args }}
             - {{ . }}
             {{- end }}
+            {{- if .Values.cache.enable }}
+            - --cache-server-url=http://forgejo-runner-operator-cache.{{ .Release.Namespace }}.svc:4000
+            - --cache-key-secret={{ .Release.Namespace }}/forgejo-runner-operator-cache-key
+            {{- end }}
           command:
             - /manager
           image: {{ .Values.controllerManager.container.image.repository }}:{{ .Values.controllerManager.container.image.tag | default .Chart.AppVersion }}

@@ -56,8 +56,8 @@ func runnerSpecs() {
 	})
 
 	It("should run jobs from Forgejo", func() {
-		By("starting Forgejo")
-		kubectl("apply", "-f", "test/e2e/testdata/forgejo.yaml")
+		By("starting Forgejo and S3")
+		kubectl("apply", "-f", "test/e2e/testdata/forgejo.yaml", "-f", "test/e2e/testdata/s3.yaml")
 		kubectl("wait", "--for=condition=Ready", "pod/forgejo", "--timeout=5m")
 
 		forgejo := func(args ...string) string {
@@ -83,7 +83,7 @@ func runnerSpecs() {
 		apply := exec.Command("kubectl", "apply", "-f", "-")
 		apply.Stdin = strings.NewReader(strings.NewReplacer(
 			"namespace: forgejo-runners", "namespace: "+runnersNamespace,
-			"metadata.name: forgejo", "metadata.name: "+runnersNamespace,
+			"metadata.name: forgejo\n", "metadata.name: "+runnersNamespace+"\n",
 		).Replace(string(policy)))
 		_, err = utils.Run(apply)
 		Expect(err).NotTo(HaveOccurred())
@@ -107,6 +107,7 @@ func runnerSpecs() {
 			return pod
 		}
 		stopped := leader()
+		manager("rollout", "status", "deployment", "forgejo-runner-operator-cache", "--timeout=5m")
 
 		By("pushing a workflow")
 		workflow, err := os.ReadFile("test/e2e/testdata/workflow.yaml")

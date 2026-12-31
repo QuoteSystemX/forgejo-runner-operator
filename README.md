@@ -13,7 +13,7 @@ A Kubernetes operator that runs [Forgejo Actions](https://forgejo.org/docs/lates
 - **Scales with the queue.** A `RunnerScaleSet` starts one runner per waiting job, up to `maxRunners`, and none when there is nothing to do. `minRunners` keeps some ready.
 - **A fresh pod per job.** Each runner gets its own short-lived registration and is deleted after its job.
 - **With or without Docker.** [`DinD`](docs/container-modes.md#dind) gives every job its own Docker daemon, for `services:`, `container:` and image builds. [`Host`](docs/container-modes.md#host) runs steps right in the pod, without privileged containers, in GitHub's public runner image or [your own](docs/container-modes.md#your-own-image).
-- **Shared cache.** An optional [cache server](docs/runnerscaleset.md#cache) per scale set makes `actions/cache` work across pods.
+- **Shared cache.** An optional [cache server](docs/cache.md) makes `actions/cache` work across pods and keeps everything in S3.
 - **Jobs kept apart from the cluster.** An example [network policy](docs/network-policy.md) leaves them Forgejo, the cache and the internet.
 - **One repository or all of them.** A set serves a repository, a user, an organization or the whole instance.
 - **Metrics.** [Prometheus metrics](docs/metrics.md), example alerts and a [Grafana dashboard](dashboards/forgejo-runner-operator.json).
@@ -53,7 +53,7 @@ This is a fork of [duchaineo1/forgejo-runner-operator](https://github.com/duchai
 - **Warm runners come first.** A new job goes to a ready runner before a new pod is started for it.
 - **Images made for ARC work.** `Host` mode uses GitHub's public runner image by default and adds forgejo-runner to any other; [private images](docs/container-modes.md#private-images) need only a Secret reference.
 - **A chart for scale sets**, next to the one for the operator.
-- **Safer cache.** By default, steps in `Host` mode can't read the secret of the cache server.
+- **Cache in S3.** One cache server for all scale sets, without a volume; by default, job steps can't read its secret.
 - **Less memory in big clusters.** The operator keeps only its own objects in memory.
 - **Docker Hub mirror.** Docker-in-Docker can pull through an [image cache](docs/container-modes.md#image-cache) that you run.
 

@@ -1,0 +1,28 @@
+{{- if .Values.cache.enable }}
+# Only runners reach the server, from any namespace.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: forgejo-runner-operator-cache
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "chart.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cache-server
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "chart.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: cache-server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector: {}
+          podSelector:
+            matchExpressions:
+              - key: actions.quotesystemx.github.io/ephemeral-runner
+                operator: Exists
+      ports:
+        - protocol: TCP
+          port: http
+{{- end }}

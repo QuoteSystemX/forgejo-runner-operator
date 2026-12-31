@@ -15,8 +15,6 @@ spec:
   labels: ["native:host"]
   minRunners: 1
   maxRunners: 2
-  cache:
-    size: 1Gi
 ---
 apiVersion: actions.quotesystemx.github.io/v1alpha1
 kind: RunnerScaleSet
@@ -31,7 +29,7 @@ spec:
       owner: acme
     tokenSecretRef:
       name: forgejo-token
-  labels: ["docker:docker://alpine:3"]
+  labels: ["docker:docker://alpine:3", "docker-node:docker://node:24-bookworm"]
   minRunners: 1
   maxRunners: 2
 ---
