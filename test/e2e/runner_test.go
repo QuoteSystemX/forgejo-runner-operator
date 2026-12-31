@@ -86,6 +86,7 @@ func runnerSpecs() {
 		apply.Stdin = strings.NewReader(strings.NewReplacer(
 			"namespace: forgejo-runners", "namespace: "+runnersNamespace,
 			"metadata.name: forgejo\n", "metadata.name: "+runnersNamespace+"\n",
+			"metadata.name: forgejo-runner-operator\n", "metadata.name: "+namespace+"\n",
 		).Replace(string(policy)))
 		_, err = utils.Run(apply)
 		Expect(err).NotTo(HaveOccurred())
