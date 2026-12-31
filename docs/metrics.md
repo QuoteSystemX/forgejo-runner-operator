@@ -86,7 +86,7 @@ Both histograms are only as fine as the polling: a runner created for a job is c
 
 | Metric | Type | Meaning |
 |---|---|---|
-| `forgejo_runner_operator_forgejo_requests_total` | counter | Forgejo API calls, by `operation` (`list_jobs`, `register_runner`, `get_runner`, `list_runners`, `delete_runner`, `declare_runner`) and `code` (the HTTP status, or `error` when no answer came). |
+| `forgejo_runner_operator_forgejo_requests_total` | counter | Forgejo API calls, by `operation` (`list_jobs`, `register_runner`, `get_runner`, `list_runners`, `delete_runner`, `declare_runner`, `get_run`, `list_run_jobs`) and `code` (the HTTP status, or `error` when no answer came). While the token lacks `read:repository`, `get_run` or `list_run_jobs` gets a 403 about once a minute; see [Run details](runnerscaleset.md#run-details). |
 | `forgejo_runner_operator_forgejo_request_duration_seconds` | histogram | API call latency, by `operation`. |
 
 ## Job cache

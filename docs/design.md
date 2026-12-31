@@ -152,12 +152,13 @@ the jobs that need others. Both come from
 `GET /repos/{owner}/{repo}/actions/runs/{id}` and its `/jobs`, which need
 `read:repository`. The repository's name is only in the job's `html_url`.
 
-Scale sets with the same Forgejo, scope and token share what they read, because a
+Scale sets of one namespace with the same `spec.forgejo` share what they read, because a
 job of one set often needs one of another set. A run is kept while any of
 them has active jobs of it. Rules that need the run are the only ones that make
 the scaling wait for these requests; the blocked jobs are read after the
 runners are created. One poll reads at most 10 runs of each kind, for at most 5 seconds,
-and a failure pauses it for a minute.
+those it knows nothing of first. A run that can't be read is left alone for a minute.
+While none could ever be read, that goes for all of them: then it is the token.
 
 ### EphemeralRunner controller
 

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -223,19 +224,17 @@ func takeFair(
 }
 
 // oldestPassedOver returns the index of the oldest job that others of a higher
-// priority go ahead of, or -1 when it has not waited for lowPriorityTurn yet.
-// jobs must be sorted oldest first.
+// priority go ahead of, and that has waited for lowPriorityTurn, or -1. jobs
+// must be sorted oldest first.
 func oldestPassedOver(jobs []forgejo.Job, times map[string]jobTimes, now time.Time) int {
-	for i, j := range jobs {
-		t := times[j.Handle]
-		if slices.ContainsFunc(jobs, func(o forgejo.Job) bool { return times[o.Handle].priority > t.priority }) {
-			if now.Sub(t.firstSeen) < lowPriorityTurn {
-				return -1
-			}
-			return i
-		}
+	top := int32(math.MinInt32)
+	for _, j := range jobs {
+		top = max(top, times[j.Handle].priority)
 	}
-	return -1
+	return slices.IndexFunc(jobs, func(j forgejo.Job) bool {
+		t := times[j.Handle]
+		return t.priority < top && now.Sub(t.firstSeen) >= lowPriorityTurn
+	})
 }
 
 // jobPick is which jobs get the free slots.
@@ -450,7 +449,7 @@ func planScale(
 		return cmp.Compare(b.Spec.JobID, a.Spec.JobID)
 	})
 	p.Release = held[:min(pick.short, len(held))]
-	p.explainQueue(waitingJobs, unbound, pick.next, runners, times, maxRunners, now)
+	p.explainQueue(waitingJobs, unbound, pick.next, runners, idle, times, maxRunners, now)
 	need := minRunners - len(idle)
 	switch {
 	case need < 0:

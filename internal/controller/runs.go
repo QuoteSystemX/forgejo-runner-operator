@@ -44,7 +44,9 @@ type runTracker struct {
 // runSource is one Forgejo, seen with one token at one scope.
 type runSource struct {
 	runs map[runKey]*runInfo
-	// pausedUntil is set after a failure.
+	// works says that a run could be read once. Until then a failure pauses
+	// the source, not just the run.
+	works       bool
 	pausedUntil time.Time
 }
 
@@ -55,6 +57,9 @@ type runInfo struct {
 	blocked []forgejo.Job
 	// blockedRead is when blocked was read.
 	blockedRead time.Time
+	// problem is why the last read failed, or nil. pausedUntil is set with it.
+	problem     error
+	pausedUntil time.Time
 	// seenBy are the scale sets that have jobs of the run in their list.
 	seenBy map[types.NamespacedName]bool
 }
@@ -126,10 +131,9 @@ func (t *runTracker) forget(key types.NamespacedName) {
 	t.leave(key, func(*runSource, runKey) bool { return true })
 }
 
-// readRuns reads the runs of source that were not read yet. See read for the
-// result.
-func (t *runTracker) readRuns(ctx context.Context, fc *forgejo.Client, source string, now time.Time) *metav1.Condition {
-	return t.read(ctx, source, now,
+// readRuns reads the runs of source that were not read yet.
+func (t *runTracker) readRuns(ctx context.Context, fc *forgejo.Client, source string, now time.Time) {
+	t.read(ctx, source, now,
 		func(info *runInfo) bool { return info.run == nil },
 		func(ctx context.Context, repository string, id int64) (func(*runInfo), error) {
 			run, err := fc.GetRun(ctx, repository, id)
@@ -138,11 +142,9 @@ func (t *runTracker) readRuns(ctx context.Context, fc *forgejo.Client, source st
 }
 
 // readBlocked reads the blocked jobs of the runs of source: once, and again
-// for as long as a run has some. See read for the result.
-func (t *runTracker) readBlocked(
-	ctx context.Context, fc *forgejo.Client, source string, now time.Time,
-) *metav1.Condition {
-	return t.read(ctx, source, now,
+// for as long as a run has some.
+func (t *runTracker) readBlocked(ctx context.Context, fc *forgejo.Client, source string, now time.Time) {
+	t.read(ctx, source, now,
 		func(info *runInfo) bool {
 			return info.blockedRead.IsZero() || len(info.blocked) > 0 && now.Sub(info.blockedRead) >= blockedRefresh
 		},
@@ -153,65 +155,95 @@ func (t *runTracker) readBlocked(
 		})
 }
 
-// read calls get for the runs of source that are due, the oldest runsPerPoll of
-// them, and applies what it returns. Requests go out without the lock. The
-// result is the RunDetails condition to set, or nil when nothing was read.
+// read calls get for up to runsPerPoll runs of source that are due, and applies
+// what it returns. A run that fails is left alone for runReadPause, and all of
+// them are while none has ever worked: then it is the token. Requests go out
+// without the lock.
 func (t *runTracker) read(
 	ctx context.Context, source string, now time.Time, due func(*runInfo) bool,
 	get func(ctx context.Context, repository string, id int64) (apply func(*runInfo), err error),
-) *metav1.Condition {
+) {
 	t.mu.Lock()
-	repositories := map[runKey]string{}
-	if s := t.sources[source]; s != nil && !now.Before(s.pausedUntil) {
+	s := t.sources[source]
+	runs := map[runKey]runInfo{}
+	if s != nil && !now.Before(s.pausedUntil) {
 		for id, info := range s.runs {
-			if due(info) {
-				repositories[id] = info.repository
+			if due(info) && !now.Before(info.pausedUntil) {
+				runs[id] = *info
 			}
 		}
 	}
 	t.mu.Unlock()
-	if len(repositories) == 0 {
-		return nil
-	}
-	ids := slices.SortedFunc(maps.Keys(repositories), func(a, b runKey) int { return cmp.Compare(a.run, b.run) })
+	// Those never read first, then those read longest ago; what failed before
+	// goes after what was not tried.
+	ids := slices.SortedFunc(maps.Keys(runs), func(a, b runKey) int {
+		return cmp.Or(runs[a].blockedRead.Compare(runs[b].blockedRead),
+			runs[a].pausedUntil.Compare(runs[b].pausedUntil), cmp.Compare(a.run, b.run))
+	})
 	ctx, cancel := context.WithTimeout(ctx, runReadTimeout)
 	defer cancel()
 	for _, id := range ids[:min(len(ids), runsPerPoll)] {
-		apply, err := get(ctx, repositories[id], id.run)
-		if forgejo.IsNotFound(err) {
-			// Deleted, or in a repository the token can't see. Asking again
-			// would not help.
-			apply, err = func(info *runInfo) {
-				info.run, info.blocked, info.blockedRead = &forgejo.Run{}, nil, now
-			}, nil
-		}
+		apply, err := get(ctx, runs[id].repository, id.run)
 		t.mu.Lock()
-		if s := t.sources[source]; s != nil {
-			if err != nil {
-				s.pausedUntil = now.Add(runReadPause)
-			} else if info := s.runs[id]; info != nil {
+		if err == nil {
+			s.works = true
+		} else if !s.works {
+			s.pausedUntil = now.Add(runReadPause)
+		}
+		// It may be gone by now.
+		if info := s.runs[id]; info != nil {
+			info.problem = err
+			if err == nil {
 				apply(info)
+			} else {
+				info.blocked, info.blockedRead, info.pausedUntil = nil, time.Time{}, now.Add(runReadPause)
 			}
 		}
+		stop := !s.works || ctx.Err() != nil
 		t.mu.Unlock()
-		if err != nil {
-			return runDetailsFailed(err)
+		if stop {
+			return
 		}
-	}
-	return &metav1.Condition{
-		Type: ConditionRunDetails, Status: metav1.ConditionTrue, Reason: "Available",
-		Message: "Forgejo answers questions about workflow runs",
 	}
 }
 
-func runDetailsFailed(err error) *metav1.Condition {
-	c := &metav1.Condition{
-		Type: ConditionRunDetails, Status: metav1.ConditionFalse, Reason: "ReadFailed", Message: err.Error(),
+// condition returns the RunDetails condition for source, or nil when nothing
+// was read of the runs that are active now.
+func (t *runTracker) condition(source string) *metav1.Condition {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s := t.sources[source]
+	if s == nil {
+		return nil
 	}
-	if forgejo.IsForbidden(err) {
+	var c *metav1.Condition
+	for _, id := range slices.SortedFunc(maps.Keys(s.runs), func(a, b runKey) int { return cmp.Compare(a.run, b.run) }) {
+		info := s.runs[id]
+		if info.problem != nil {
+			return runDetailsFailed(info.repository, info.problem)
+		}
+		if info.run != nil || !info.blockedRead.IsZero() {
+			c = &metav1.Condition{
+				Type: ConditionRunDetails, Status: metav1.ConditionTrue, Reason: "Available",
+				Message: "Forgejo answers questions about workflow runs",
+			}
+		}
+	}
+	return c
+}
+
+func runDetailsFailed(repository string, err error) *metav1.Condition {
+	c := &metav1.Condition{
+		Type: ConditionRunDetails, Status: metav1.ConditionFalse, Reason: "ReadFailed",
+		Message: "reading a workflow run of " + repository + ": " + err.Error(),
+	}
+	switch {
+	case forgejo.IsForbidden(err):
 		c.Reason = "Forbidden"
-		c.Message = "the token lacks the permission read:repository: priorities by workflow, event or ref " +
-			"match nothing, and jobs that need other jobs are missing in queue"
+		c.Message += " (the token needs the permission read:repository)"
+	case forgejo.IsNotFound(err):
+		c.Reason = "NotFound"
+		c.Message += " (the token's owner has to see the repository)"
 	}
 	return c
 }

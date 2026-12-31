@@ -206,7 +206,11 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	}
 
 	// Last: runners must not wait for it.
-	setRunDetails(&rss, r.runs.readBlocked(ctx, fc, source, now))
+	r.runs.readBlocked(ctx, fc, source, now)
+	if c := r.runs.condition(source); c != nil {
+		c.ObservedGeneration = rss.Generation
+		meta.SetStatusCondition(&rss.Status.Conditions, *c)
+	}
 	r.queueBlocked(&plan, source, names, servableJobs, rules)
 
 	created := len(plan.BindJobs) + plan.NewIdle
@@ -238,7 +242,7 @@ func (r *RunnerScaleSetReconciler) prioritize(
 ) []priorityRule {
 	rules, needRuns := compilePriorities(rss.Spec.Priorities)
 	if needRuns {
-		setRunDetails(rss, r.runs.readRuns(ctx, fc, source, now))
+		r.runs.readRuns(ctx, fc, source, now)
 	}
 	scope := forgejoScope(rss.Spec.Forgejo.Scope)
 	for _, j := range jobs {
@@ -269,14 +273,6 @@ func (r *RunnerScaleSetReconciler) queueBlocked(
 		}
 	}
 	plan.addBlocked(jobs, times)
-}
-
-// setRunDetails sets the RunDetails condition, if c is not nil.
-func setRunDetails(rss *actionsv1alpha1.RunnerScaleSet, c *metav1.Condition) {
-	if c != nil {
-		c.ObservedGeneration = rss.Generation
-		meta.SetStatusCondition(&rss.Status.Conditions, *c)
-	}
 }
 
 // retire deletes an idle runner unless it has taken a job, or finished one. Its

@@ -161,12 +161,87 @@ var _ = Describe("Queue and priorities", func() {
 		Expect(status.Queue[0].Priority).To(BeEquivalentTo(9))
 	})
 
-	It("does not ask again about a run it can't see", func() {
+	It("goes on with the other runs when one can't be read", func() {
 		rss := createSet("linux", "docker", actionsv1alpha1.JobPriority{Priority: 9, Events: []string{"push"}})
-		fake.setJobs(job(1, 7, forgejo.JobStatusWaiting, "docker"))
+		other := job(2, 8, forgejo.JobStatusWaiting, "docker")
+		fake.setJobs(job(1, 7, forgejo.JobStatusWaiting, "docker"), other)
+		fake.setRuns(false, map[int64]fakeRun{8: {Run: forgejo.Run{Event: "push"}}})
 		poll(rss)
-		now = now.Add(time.Hour)
+		Expect(fake.readsOfRuns()).To(HaveLen(1), "none has worked yet: it may be the token")
+		now = now.Add(runReadPause)
+		// Run 7 fails again, and has to wait again, but 8 doesn't.
+		status := poll(rss)
+		Expect(status.Queue).To(ContainElement(And(HaveField("Name", "c"), HaveField("Priority", BeEquivalentTo(9)))))
+		condition := meta.FindStatusCondition(status.Conditions, ConditionRunDetails)
+		Expect(condition.Reason).To(Equal("NotFound"))
+		Expect(condition.Message).To(ContainSubstring("acme/web"))
+		Expect(fake.readsOfRuns()).To(Equal([]string{"acme/web/actions/runs/8", webRun, "acme/web/actions/runs/8/jobs"}))
 		poll(rss)
-		Expect(fake.readsOfRuns()).To(Equal([]string{webRun}))
+		Expect(fake.readsOfRuns()).To(BeEmpty())
+	})
+
+	It("reads a few runs per poll, the ones it knows nothing of first", func() {
+		rss := createSet("linux", "docker")
+		var jobs []forgejo.Job
+		runs := map[int64]fakeRun{}
+		for run := range int64(runsPerPoll + 2) {
+			jobs = append(jobs, job(run+1, run+1, forgejo.JobStatusRunning, "docker"))
+			runs[run+1] = fakeRun{jobs: []forgejo.Job{job(90-run, run+1, forgejo.JobStatusBlocked, "docker")}}
+		}
+		fake.setJobs(jobs...)
+		fake.setRuns(false, runs)
+		poll(rss)
+		Expect(fake.readsOfRuns()).To(HaveLen(runsPerPoll))
+		now = now.Add(blockedRefresh)
+		status := poll(rss)
+		Expect(fake.readsOfRuns()[:3]).To(Equal([]string{
+			"acme/web/actions/runs/11/jobs", "acme/web/actions/runs/12/jobs", "acme/web/actions/runs/1/jobs",
+		}))
+		Expect(status.Queue).To(HaveLen(runsPerPoll + 2))
+		Expect(status.Queue[0].Name).To(Equal(string(rune('a'+90-runsPerPoll-1))), "the oldest job comes first")
+	})
+
+	It("gives a low priority only one turn, and forgets everything about a deleted set", func() {
+		rss := createSet("linux", "docker", actionsv1alpha1.JobPriority{Priority: 1, Jobs: []string{"c", "d"}})
+		jobs := []forgejo.Job{
+			job(1, 7, forgejo.JobStatusWaiting, "docker"), job(2, 7, forgejo.JobStatusWaiting, "docker"),
+			job(3, 7, forgejo.JobStatusWaiting, "docker"),
+		}
+		low2 := job(4, 7, forgejo.JobStatusWaiting, "docker")
+		fake.setJobs(append(jobs, low2)...)
+		key := client.ObjectKeyFromObject(rss)
+		reconciler.jobs.update(key, append(jobs, low2), now.Add(-lowPriorityTurn))
+		Expect(poll(rss).Queue[0].Name).To(Equal("b"))
+
+		fake.setJobs(jobs[1], jobs[2], low2)
+		Expect(k8sClient.DeleteAllOf(ctx, &actionsv1alpha1.EphemeralRunner{}, client.InNamespace(namespace))).To(Succeed())
+		Expect(poll(rss).Queue[0].Name).To(Equal("c"), "e is low as well, but b had the turn")
+
+		Expect(k8sClient.Delete(ctx, rss)).To(Succeed())
+		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(reconciler.runs.sources).To(BeEmpty())
+		Expect(reconciler.jobs.turns).To(BeEmpty())
+	})
+
+	It("keeps what different tokens see apart, and leaves a source the set moved away from", func() {
+		rss := createSet("linux", "docker")
+		fake.setJobs(job(1, 7, forgejo.JobStatusRunning, "docker"))
+		fake.setRuns(false, map[int64]fakeRun{7: {}})
+		poll(rss)
+		elsewhere := rss.DeepCopy()
+		elsewhere.Namespace = "other"
+		Expect(runSourceKey(elsewhere)).NotTo(Equal(runSourceKey(rss)))
+
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rss), rss)).To(Succeed())
+		Expect(k8sClient.Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "second", Namespace: namespace},
+			StringData: map[string]string{"token": "test-token"},
+		})).To(Succeed())
+		rss.Spec.Forgejo.TokenSecretRef.Name = "second"
+		Expect(k8sClient.Update(ctx, rss)).To(Succeed())
+		poll(rss)
+		Expect(reconciler.runs.sources).To(HaveLen(1))
+		Expect(reconciler.runs.sources).To(HaveKey(runSourceKey(rss)))
 	})
 })

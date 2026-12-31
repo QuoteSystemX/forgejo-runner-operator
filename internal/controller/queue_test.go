@@ -60,6 +60,19 @@ func TestPlanScaleStartsHigherPrioritiesFirst(t *testing.T) {
 	}
 }
 
+// The jobs that wait for the slots of idle runners wait for what those wait for.
+func TestPlanScaleExplainsSlotsHeldByIdleRunners(t *testing.T) {
+	stuck := runnerFor("idle-0", "", "h", actionsv1alpha1.EphemeralRunnerRegistered, time.Minute)
+	stuck.Status.Conditions = []metav1.Condition{{
+		Type: ConditionPodStarted, Status: metav1.ConditionFalse, Reason: "ImagePullBackOff",
+	}}
+	p := planScale([]forgejo.Job{waitingJob(1, "a"), waitingJob(2, "b")}, []*actionsv1alpha1.EphemeralRunner{stuck},
+		nil, 1, 1, "h", time.Time{}, planNow)
+	if p.Queue[0].Reason != reasonRunnerNotStarted || p.Queue[1].Reason != reasonMaxRunnersReached {
+		t.Errorf("Queue = %+v, want a to wait for idle-0 and b for a slot", p.Queue)
+	}
+}
+
 func TestPlanScaleGivesLowPrioritiesATurn(t *testing.T) {
 	jobs := []forgejo.Job{waitingJob(1, "low"), waitingJob(2, "high-1"), waitingJob(3, "high-2")}
 	for name, tc := range map[string]struct {
@@ -81,6 +94,19 @@ func TestPlanScaleGivesLowPrioritiesATurn(t *testing.T) {
 		if got := handles(p.BindJobs); !slices.Equal(got, tc.want) || p.Turn != tc.turn {
 			t.Errorf("%s: BindJobs = %v, Turn = %v, want %v, %v", name, got, p.Turn, tc.want, tc.turn)
 		}
+	}
+}
+
+func TestPlanScaleTurnSkipsNewJobsAndCountsForItsRepository(t *testing.T) {
+	jobs := []forgejo.Job{waitingJob(1, "low-new"), waitingJob(2, "low-old"), waitingJob(3, "high-a"), waitingJob(4, "high-b")}
+	jobs[1].RepoID, jobs[2].RepoID, jobs[3].RepoID = 1, 1, 2
+	times := map[string]jobTimes{
+		"low-new": {firstSeen: planNow}, "low-old": {firstSeen: planNow.Add(-time.Hour)},
+		"high-a": {priority: 1, firstSeen: planNow}, "high-b": {priority: 1, firstSeen: planNow},
+	}
+	p := planScale(jobs, nil, times, 0, 2, "h", time.Time{}, planNow)
+	if got := handles(p.BindJobs); !slices.Equal(got, []string{"low-old", "high-b"}) {
+		t.Errorf("BindJobs = %v, want [low-old high-b]: high-a is of the repository that had the turn", got)
 	}
 }
 

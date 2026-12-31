@@ -75,7 +75,7 @@ Priorities only order the jobs that wait:
 
 - A running job is never stopped for another one.
 - An idle runner takes the job Forgejo gives it, whatever its priority. For strict priorities, keep `minRunners` at 0.
-- No job waits forever. When jobs of a higher priority take all slots, the oldest of the others gets one once it has waited for 10 minutes, at most once every 10 minutes per set.
+- No job waits forever. When jobs of a higher priority take all slots, the oldest of the others that has waited for 10 minutes gets one, at most once every 10 minutes per set.
 - A job that Forgejo [held back](design.md#held-jobs) is tried again after the others, whatever its priority.
 
 ## Why a job waits
@@ -85,16 +85,16 @@ Priorities only order the jobs that wait:
 ```console
 $ kubectl get runnerscaleset linux -o jsonpath='{range .status.queue[*]}{.repository}{"\t"}{.name}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
 my-org/web    test     RunnerStarting      runner linux-5d1c02a7be is starting
-my-org/api    build    MaxRunnersReached   maxRunners is 10 and other jobs go first
+my-org/api    build    MaxRunnersReached   the scale set has all its 10 runners (maxRunners)
 my-org/web    deploy   NeedsOtherJobs      it needs other jobs first: test
 ```
 
 | Reason | Meaning |
 |---|---|
-| `RunnerStarting` | The job's runner is being created or is starting. |
+| `RunnerStarting` | The job's runner, or an idle one that could take the job, is being created or is starting. |
 | `RunnerNotStarted` | Something keeps the runner's pod from starting: no node has room, an image can't be pulled. The message is Kubernetes' own. |
 | `RunnerFailed` | The runner failed. The job gets a new one within a minute. |
-| `MaxRunnersReached` | All slots are taken, and other jobs go first. |
+| `MaxRunnersReached` | The set has `maxRunners` runners, and other jobs go first. |
 | `HeldByForgejo` | A runner asked for the job and didn't get it, most likely because another run of its [concurrency group](https://forgejo.org/docs/latest/user/actions/reference/#concurrency) is not finished. |
 | `NeedsOtherJobs` | The jobs in its `needs` are not finished. These come last in the list and are not part of `waitingJobs`. Needs [run details](#run-details). |
 
@@ -104,7 +104,9 @@ A run that waits for approval doesn't show up: Forgejo doesn't list its jobs.
 
 Which workflow, event and branch a job belongs to, and which jobs need others, is only in Forgejo's list of workflow runs. The operator reads it when the token also has the permission `read:repository` (part of `write:repository`), its owner can see the repository, and Forgejo is version 17 or newer (16 for `Repository` scope). Without it, everything else works as usual: rules with `workflows`, `events` or `refs` match nothing, and `NeedsOtherJobs` is missing.
 
-The condition `RunDetails` tells: `True`, or `False` with the cause, such as `Forbidden`. It appears with the first job. To stay cheap for Forgejo, each run is read once, and once more every 30 seconds while it has jobs that need others.
+The condition `RunDetails` tells: `True`, or `False` with the cause, such as `Forbidden`. It appears with the first job, and never with an older Forgejo. To stay cheap for Forgejo, each run is read once, and again every 30 seconds while it has jobs that need others.
+
+The operator learns of a run from its active jobs. So `NeedsOtherJobs` is also missing while the jobs that are needed run elsewhere: on other runners than the operator's, or in a scale set of another namespace, or with other `spec.forgejo` settings.
 
 ## Spec fields
 

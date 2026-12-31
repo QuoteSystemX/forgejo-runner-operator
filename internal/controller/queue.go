@@ -81,8 +81,9 @@ func jobPriority(rules []priorityRule, job forgejo.Job, repository string, run f
 
 // explainQueue fills in Queue and Reasons. waiting are all waiting jobs, unbound
 // the ones that compete for the slots, next those that didn't get one, in order.
+// idle are the runners without a job, which may hold the slots.
 func (p *scalePlan) explainQueue(
-	waiting, unbound, next []forgejo.Job, runners []*actionsv1alpha1.EphemeralRunner,
+	waiting, unbound, next []forgejo.Job, runners, idle []*actionsv1alpha1.EphemeralRunner,
 	times map[string]jobTimes, maxRunners int, now time.Time,
 ) {
 	runnerOf := map[string]*actionsv1alpha1.EphemeralRunner{}
@@ -94,6 +95,13 @@ func (p *scalePlan) explainQueue(
 	getsRunner := map[string]bool{}
 	for _, j := range p.BindJobs {
 		getsRunner[j.Handle] = true
+	}
+	// These would run on the idle runners, if those were ready and Forgejo
+	// handed the jobs out.
+	for i, j := range next[:min(len(next), len(idle))] {
+		if times[j.Handle].held.IsZero() {
+			runnerOf[j.Handle] = idle[i]
+		}
 	}
 	competes := map[string]bool{}
 	for _, j := range unbound {
@@ -115,7 +123,7 @@ func (p *scalePlan) explainQueue(
 			reason, message = reasonHeldByForgejo, "Forgejo did not hand it out when it was last tried, "+
 				"most likely because of its concurrency group; other jobs use the runners"
 		default:
-			reason, message = reasonMaxRunnersReached, fmt.Sprintf("maxRunners is %d and other jobs go first", maxRunners)
+			reason, message = reasonMaxRunnersReached, fmt.Sprintf("the scale set has all its %d runners (maxRunners)", maxRunners)
 		}
 		p.Reasons[reason]++
 		explained[j.Handle] = [2]string{reason, message}
