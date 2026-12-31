@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -37,6 +39,11 @@ const idleHeadStart = 5 * time.Second
 // scale set without a slot to spare tries a held job again. It counts for the
 // set, not the job: many held jobs must not take the slots of all others.
 const heldRetryDelay = time.Minute
+
+// lowPriorityTurn is how often a job may start before others of a higher
+// priority, and how long it must have waited for that. Without it, jobs of a low
+// priority could wait forever.
+const lowPriorityTurn = 10 * time.Minute
 
 // labelNames returns the names of forgejo-runner labels ("name:scheme://…").
 func labelNames(labels []string) []string {
@@ -192,15 +199,20 @@ func heldBack(er *actionsv1alpha1.EphemeralRunner, now time.Time) bool {
 	return c != nil && now.Sub(c.LastTransitionTime.Time) >= heldAfter
 }
 
-// takeFair takes up to n jobs, each time the oldest job of a repository with
-// the fewest runners, and counts them in repoRunners. jobs must be sorted
-// oldest first.
-func takeFair(jobs []forgejo.Job, n int, repoRunners map[int64]int) (taken, left []forgejo.Job) {
+// takeFair takes up to n jobs and counts them in repoRunners. Each time it is
+// a job of the highest priority, of these one of a repository with the fewest
+// runners, and there the oldest. jobs must be sorted oldest first.
+func takeFair(
+	jobs []forgejo.Job, times map[string]jobTimes, n int, repoRunners map[int64]int,
+) (taken, left []forgejo.Job) {
 	left = slices.Clone(jobs)
 	for len(taken) < n && len(left) > 0 {
 		next := 0
 		for i, j := range left {
-			if repoRunners[j.RepoID] < repoRunners[left[next].RepoID] {
+			if cmp.Or(
+				cmp.Compare(times[left[next].Handle].priority, times[j.Handle].priority),
+				cmp.Compare(repoRunners[j.RepoID], repoRunners[left[next].RepoID]),
+			) < 0 {
 				next = i
 			}
 		}
@@ -211,12 +223,39 @@ func takeFair(jobs []forgejo.Job, n int, repoRunners map[int64]int) (taken, left
 	return taken, left
 }
 
-// pickJobs chooses which jobs get the free slots, and returns how many slots
-// more it needs from runners of held jobs. mayRetry says a job that was held
-// before may be tried although others need the slots.
+// oldestPassedOver returns the index of the oldest job that others of a higher
+// priority go ahead of, and that has waited for lowPriorityTurn, or -1. jobs
+// must be sorted oldest first.
+func oldestPassedOver(jobs []forgejo.Job, times map[string]jobTimes, now time.Time) int {
+	top := int32(math.MinInt32)
+	for _, j := range jobs {
+		top = max(top, times[j.Handle].priority)
+	}
+	return slices.IndexFunc(jobs, func(j forgejo.Job) bool {
+		t := times[j.Handle]
+		return t.priority < top && now.Sub(t.firstSeen) >= lowPriorityTurn
+	})
+}
+
+// jobPick is which jobs get the free slots.
+type jobPick struct {
+	picked []forgejo.Job
+	// next are the jobs that would get the slots after these, first to last.
+	// Behind the first maxQueueShown it may leave some out.
+	next []forgejo.Job
+	// short is how many slots more it needs from runners of held jobs.
+	short int
+	// turn says one of picked is there although others have a higher priority.
+	turn bool
+}
+
+// pickJobs chooses which jobs get the free slots. mayRetry says a job that was
+// held before may be tried although others need the slots, turnDue that one of
+// a lower priority may go first.
 func pickJobs(
-	jobs []forgejo.Job, times map[string]jobTimes, free int, repoRunners map[int64]int, mayRetry bool,
-) (picked []forgejo.Job, short int) {
+	jobs []forgejo.Job, times map[string]jobTimes, free int, repoRunners map[int64]int,
+	mayRetry, turnDue bool, now time.Time,
+) (p jobPick) {
 	var ready, wasHeld []forgejo.Job
 	for _, j := range jobs {
 		if times[j.Handle].held.IsZero() {
@@ -233,17 +272,32 @@ func pickJobs(
 		// Without this no held job would get a slot, and one that Forgejo
 		// has released would wait for as long as the others need them all.
 		if free == 0 {
-			return nil, max(len(ready), 1)
+			p.short = 1
+		} else {
+			p.picked = append(p.picked, wasHeld[0])
+			repoRunners[wasHeld[0].RepoID]++
+			wasHeld = wasHeld[1:]
+			free--
 		}
-		picked = append(picked, wasHeld[0])
-		repoRunners[wasHeld[0].RepoID]++
-		wasHeld = wasHeld[1:]
-		free--
 	}
-	taken, left := takeFair(ready, free, repoRunners)
-	picked = append(picked, taken...)
-	free -= len(taken)
-	return append(picked, wasHeld[:min(free, len(wasHeld))]...), len(left)
+	if turnDue && free > 0 && free < len(ready) {
+		if i := oldestPassedOver(ready, times, now); i >= 0 {
+			p.turn = true
+			p.picked = append(p.picked, ready[i])
+			repoRunners[ready[i].RepoID]++
+			ready = slices.Delete(ready, i, i+1)
+			free--
+		}
+	}
+	taken, left := takeFair(ready, times, free, repoRunners)
+	p.picked = append(p.picked, taken...)
+	free = min(free-len(taken), len(wasHeld))
+	p.picked = append(p.picked, wasHeld[:free]...)
+	p.short = max(p.short, len(left))
+
+	p.next, _ = takeFair(left, times, maxQueueShown, maps.Clone(repoRunners))
+	p.next = append(p.next, wasHeld[free:]...)
+	return p
 }
 
 // scalePlan is what one reconcile of a RunnerScaleSet should change.
@@ -269,6 +323,14 @@ type scalePlan struct {
 	// back while other jobs need the slot.
 	Release []*actionsv1alpha1.EphemeralRunner
 
+	// Turn says one of BindJobs is there although others have a higher priority.
+	Turn bool
+
+	// Queue are the first jobs without a running runner, and Reasons counts why
+	// each of them all has none.
+	Queue   []actionsv1alpha1.QueuedJob
+	Reasons map[string]int
+
 	// For status.
 	Waiting, Current, Idle, Running int
 }
@@ -288,10 +350,10 @@ func (p scalePlan) nextPoll(poll time.Duration) time.Duration {
 // Forgejo doesn't tell which waiting jobs it holds back, so a runner finds out
 // by asking for its job. Held jobs may use slots nobody else needs, and start at
 // once when released. While other jobs wait, their runners go, and the held jobs
-// are tried again one at a time.
+// are tried again one at a time. lastTurn is when a plan last had a Turn.
 func planScale(
 	jobs []forgejo.Job, runners []*actionsv1alpha1.EphemeralRunner, times map[string]jobTimes,
-	minRunners, maxRunners int, hash string, now time.Time,
+	minRunners, maxRunners int, hash string, lastTurn, now time.Time,
 ) scalePlan {
 	var p scalePlan
 
@@ -378,15 +440,16 @@ func planScale(
 	p.LeftToIdle = waitingUnbound - len(unbound)
 
 	free := max(maxRunners-active, 0)
-	var short int
 	mayRetry := !retrying && now.Sub(lastTry) >= heldRetryDelay
-	p.BindJobs, short = pickJobs(unbound, times, free, repoRunners, mayRetry)
+	pick := pickJobs(unbound, times, free, repoRunners, mayRetry, now.Sub(lastTurn) >= lowPriorityTurn, now)
+	p.BindJobs, p.Turn = pick.picked, pick.turn
 	free -= len(p.BindJobs)
 	// The newest jobs give way first: Forgejo releases the oldest one next.
 	slices.SortFunc(held, func(a, b *actionsv1alpha1.EphemeralRunner) int {
 		return cmp.Compare(b.Spec.JobID, a.Spec.JobID)
 	})
-	p.Release = held[:min(short, len(held))]
+	p.Release = held[:min(pick.short, len(held))]
+	p.explainQueue(waitingJobs, unbound, pick.next, runners, idle, times, maxRunners, now)
 	need := minRunners - len(idle)
 	switch {
 	case need < 0:

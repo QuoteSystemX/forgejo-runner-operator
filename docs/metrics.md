@@ -36,7 +36,7 @@ With [two replicas](getting-started.md#two-replicas), scrape each pod, as the Se
 
 ## Grafana dashboard
 
-[`dashboards/forgejo-runner-operator.json`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dashboards/forgejo-runner-operator.json) shows the metrics below: scale set sizes against `minRunners` and `maxRunners`, job queue and runner startup times, runner outcomes, Forgejo API health, the job cache, and the controllers' reconcile errors and work queues. Import it in Grafana (*Dashboards → New → Import*) and pick your Prometheus data source. With the Grafana Operator:
+[`dashboards/forgejo-runner-operator.json`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dashboards/forgejo-runner-operator.json) shows the metrics below: scale set sizes against `minRunners` and `maxRunners`, why jobs wait, job queue and runner startup times, runner outcomes, Forgejo API health, the job cache, and the controllers' reconcile errors and work queues. Import it in Grafana (*Dashboards → New → Import*) and pick your Prometheus data source. With the Grafana Operator:
 
 ```yaml
 apiVersion: grafana.integreatly.org/v1beta1
@@ -62,6 +62,7 @@ Labelled by `namespace` and `scaleset`. These series are removed when the scale 
 | Metric | Type | Meaning |
 |---|---|---|
 | `forgejo_runner_operator_scaleset_waiting_jobs` | gauge | Jobs waiting in Forgejo that the set can serve. |
+| `forgejo_runner_operator_scaleset_queued_jobs` | gauge | Jobs that have not started, by [`reason`](runnerscaleset.md#why-a-job-waits). Unlike `waiting_jobs`, it includes those that need other jobs first. |
 | `forgejo_runner_operator_scaleset_runners` | gauge | The set's runners, by `state`: `idle` (started, no job yet) or `running`. |
 | `forgejo_runner_operator_scaleset_min_runners` | gauge | `spec.minRunners`. |
 | `forgejo_runner_operator_scaleset_max_runners` | gauge | `spec.maxRunners`. |
@@ -85,7 +86,7 @@ Both histograms are only as fine as the polling: a runner created for a job is c
 
 | Metric | Type | Meaning |
 |---|---|---|
-| `forgejo_runner_operator_forgejo_requests_total` | counter | Forgejo API calls, by `operation` (`list_jobs`, `register_runner`, `get_runner`, `list_runners`, `delete_runner`, `declare_runner`) and `code` (the HTTP status, or `error` when no answer came). |
+| `forgejo_runner_operator_forgejo_requests_total` | counter | Forgejo API calls, by `operation` (`list_jobs`, `register_runner`, `get_runner`, `list_runners`, `delete_runner`, `declare_runner`, `get_run`, `list_run_jobs`) and `code` (the HTTP status, or `error` when no answer came). While the token lacks `read:repository`, `get_run` or `list_run_jobs` gets a 403 about once a minute; see [Run details](runnerscaleset.md#run-details). |
 | `forgejo_runner_operator_forgejo_request_duration_seconds` | histogram | API call latency, by `operation`. |
 
 ## Job cache

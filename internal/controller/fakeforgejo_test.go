@@ -21,6 +21,11 @@ type fakeForgejo struct {
 	runners map[int64]*forgejo.Runner
 	deleted []int64
 	jobs    []forgejo.Job
+	// runs are the workflow runs, by ID. forbidRuns makes questions about them
+	// answer 403, like a token without read:repository.
+	runs       map[int64]fakeRun
+	forbidRuns bool
+	runReads   []string
 	// failRegister makes registration answer 500.
 	failRegister bool
 	// forbid makes every request answer 403, like a token that doesn't own the scope.
@@ -32,6 +37,11 @@ type fakeForgejo struct {
 	declares int
 	// declareCode, if set, is the answer to every report.
 	declareCode int
+}
+
+type fakeRun struct {
+	forgejo.Run
+	jobs []forgejo.Job
 }
 
 func newFakeForgejo() *fakeForgejo {
@@ -59,6 +69,10 @@ func (f *fakeForgejo) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if f.forbid {
 		http.Error(w, `{"message":"user should be the owner of the repo"}`, http.StatusForbidden)
+		return
+	}
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/api/v1/repos/"); ok {
+		f.serveRun(w, r, rest)
 		return
 	}
 	rest, ok := strings.CutPrefix(r.URL.Path, fakeRunnersPath)
@@ -113,6 +127,42 @@ func (f *fakeForgejo) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
 	}
+}
+
+// serveRun answers <owner>/<name>/actions/runs/<id>, and /jobs below it.
+func (f *fakeForgejo) serveRun(w http.ResponseWriter, r *http.Request, path string) {
+	f.runReads = append(f.runReads, path)
+	if f.forbidRuns {
+		http.Error(w, `{"message":"token does not have at least one of required scope(s)"}`, http.StatusForbidden)
+		return
+	}
+	_, idAndRest, _ := strings.Cut(path, "/actions/runs/")
+	idText, jobs := strings.CutSuffix(idAndRest, "/jobs")
+	id, _ := strconv.ParseInt(idText, 10, 64)
+	run, ok := f.runs[id]
+	switch {
+	case !ok:
+		http.NotFound(w, r)
+	case jobs:
+		writeJSON(w, http.StatusOK, run.jobs)
+	default:
+		writeJSON(w, http.StatusOK, run.Run)
+	}
+}
+
+// readsOfRuns returns the questions about runs since the last call.
+func (f *fakeForgejo) readsOfRuns() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	reads := f.runReads
+	f.runReads = nil
+	return reads
+}
+
+func (f *fakeForgejo) setRuns(forbid bool, runs map[int64]fakeRun) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.runs, f.forbidRuns = runs, forbid
 }
 
 // serveDeclare is the runner API: the runner's own credentials, no API token.

@@ -198,6 +198,38 @@ type RunnerTemplate struct {
 	Template corev1.PodTemplateSpec `json:"template,omitempty"`
 }
 
+// JobPriority gives the jobs it matches a priority. Every field that is set has
+// to match; of the values in a field, one is enough. In them * stands for any
+// characters. A rule with nothing but priority matches every job.
+type JobPriority struct {
+	// Priority of the jobs. Higher ones start first. Jobs that no rule matches
+	// have 0.
+	Priority int32 `json:"priority"`
+
+	// Repositories of the job, as owner/name. Needs Forgejo 17, or Repository
+	// scope.
+	// +optional
+	Repositories []string `json:"repositories,omitempty"`
+
+	// Jobs are names of jobs, as Forgejo shows them.
+	// +optional
+	Jobs []string `json:"jobs,omitempty"`
+
+	// Workflows are names of workflow files, like deploy.yml. This field,
+	// events and refs need a token that may read repositories.
+	// +optional
+	Workflows []string `json:"workflows,omitempty"`
+
+	// Events that started the workflow, as in its "on": push, pull_request, …
+	// +optional
+	Events []string `json:"events,omitempty"`
+
+	// Refs are the branches and tags the workflow runs on, by their short
+	// name. A pull request has one like #12.
+	// +optional
+	Refs []string `json:"refs,omitempty"`
+}
+
 // RunnerScaleSetSpec defines the desired state of RunnerScaleSet.
 // +kubebuilder:validation:XValidation:rule="!has(self.jobImage) || self.containerMode == 'Host'",message="jobImage is for containerMode Host; in DinD mode the label names the image"
 type RunnerScaleSetSpec struct {
@@ -219,6 +251,45 @@ type RunnerScaleSetSpec struct {
 	// +kubebuilder:default="3s"
 	// +optional
 	PollInterval metav1.Duration `json:"pollInterval,omitempty"`
+
+	// Priorities decide which waiting jobs get a free slot first. The first
+	// rule that matches a job counts. Jobs of the same priority share the slots
+	// between their repositories. No job waits forever: every 10 minutes the
+	// oldest one of a lower priority gets a slot.
+	// +kubebuilder:validation:MaxItems=50
+	// +optional
+	Priorities []JobPriority `json:"priorities,omitempty"`
+}
+
+// QueuedJob is a job that has not started, and why.
+type QueuedJob struct {
+	// Repository of the job, as owner/name. Unknown before Forgejo 17, except
+	// in Repository scope.
+	// +optional
+	Repository string `json:"repository,omitempty"`
+
+	// Name of the job.
+	Name string `json:"name"`
+
+	// URL of the job. Empty before Forgejo 17.
+	// +optional
+	URL string `json:"url,omitempty"`
+
+	// Priority of the job.
+	// +optional
+	Priority int32 `json:"priority,omitempty"`
+
+	// Since is when the operator first saw the job waiting.
+	// +optional
+	Since *metav1.Time `json:"since,omitempty"`
+
+	// Reason is RunnerStarting, RunnerNotStarted, RunnerFailed,
+	// MaxRunnersReached, HeldByForgejo or NeedsOtherJobs.
+	Reason string `json:"reason"`
+
+	// Message explains the reason.
+	// +optional
+	Message string `json:"message,omitempty"`
 }
 
 // RunnerScaleSetStatus defines the observed state of RunnerScaleSet.
@@ -239,6 +310,12 @@ type RunnerScaleSetStatus struct {
 	// +optional
 	RunningRunners int32 `json:"runningRunners"`
 
+	// Queue are the first 20 jobs that have not started, in the order they get
+	// runners, and why each one waits. The ones that need other jobs come last.
+	// +listType=atomic
+	// +optional
+	Queue []QueuedJob `json:"queue,omitempty"`
+
 	// LastPollTime is when Forgejo was last asked for waiting jobs.
 	// +optional
 	LastPollTime *metav1.Time `json:"lastPollTime,omitempty"`
@@ -247,7 +324,8 @@ type RunnerScaleSetStatus struct {
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// Conditions: Ready (Forgejo reachable and the token works) and Degraded.
+	// Conditions: Ready (Forgejo reachable and the token works) and RunDetails
+	// (Forgejo tells about workflow runs what priorities and queue need).
 	// +listType=map
 	// +listMapKey=type
 	// +optional

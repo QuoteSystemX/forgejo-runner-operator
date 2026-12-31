@@ -65,11 +65,37 @@ type Job struct {
 	RepoID  int64    `json:"repo_id"`
 	OwnerID int64    `json:"owner_id"`
 	Name    string   `json:"name"`
+	HTMLURL string   `json:"html_url"` // empty before Forgejo 17
 	Needs   []string `json:"needs"`
 	RunsOn  []string `json:"runs_on"`
 	TaskID  int64    `json:"task_id"`
 	Status  string   `json:"status"`
 }
+
+// Repository returns the job's repository as "owner/name", which Forgejo tells
+// only in the job's URL: <instance>/<owner>/<name>/actions/runs/… Empty before
+// Forgejo 17.
+func (j Job) Repository() string {
+	repo, _, ok := strings.Cut(j.HTMLURL, "/actions/runs/")
+	parts := strings.Split(repo, "/")
+	if !ok || len(parts) < 2 {
+		return ""
+	}
+	return strings.Join(parts[len(parts)-2:], "/")
+}
+
+// Run is what started a workflow run.
+type Run struct {
+	// WorkflowID is the name of the workflow file.
+	WorkflowID string `json:"workflow_id"`
+	// Event is the trigger in the workflow's "on".
+	Event string `json:"trigger_event"`
+	// Ref is the short name of the branch or tag, or "#12" for a pull request.
+	Ref string `json:"prettyref"`
+}
+
+// JobStatusBlocked is the status of a job that waits for the jobs it needs.
+const JobStatusBlocked = "blocked"
 
 // JobStatusWaiting is the status of a job no runner has taken yet.
 const JobStatusWaiting = "waiting"
@@ -117,6 +143,12 @@ func (e *APIError) Error() string {
 func IsNotFound(err error) bool {
 	var apiErr *APIError
 	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound
+}
+
+// IsForbidden reports whether err is a 403 from Forgejo.
+func IsForbidden(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden
 }
 
 // IsUnauthorized reports whether err is a 401 from Forgejo.
@@ -174,6 +206,29 @@ func (c *Client) ListJobs(ctx context.Context, scope Scope, labels []string) ([]
 	var jobs []Job
 	err = c.do(ctx, "list_jobs", http.MethodGet, p+"/jobs", q, nil, &jobs)
 	return jobs, err
+}
+
+// GetRun returns a workflow run of a repository ("owner/name"). The token needs
+// read access to repositories.
+func (c *Client) GetRun(ctx context.Context, repository string, id int64) (*Run, error) {
+	var run Run
+	if err := c.do(ctx, "get_run", http.MethodGet, runPath(repository, id), nil, nil, &run); err != nil {
+		return nil, err
+	}
+	return &run, nil
+}
+
+// ListRunJobs returns all jobs of a run, whatever their status, unlike ListJobs.
+// It needs Forgejo 16 and the same access as GetRun.
+func (c *Client) ListRunJobs(ctx context.Context, repository string, id int64) ([]Job, error) {
+	var jobs []Job
+	err := c.do(ctx, "list_run_jobs", http.MethodGet, runPath(repository, id)+"/jobs", nil, nil, &jobs)
+	return jobs, err
+}
+
+func runPath(repository string, id int64) string {
+	owner, name, _ := strings.Cut(repository, "/")
+	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/actions/runs/" + strconv.FormatInt(id, 10)
 }
 
 // RegisterRunner registers a runner. Ephemeral runners are deleted by

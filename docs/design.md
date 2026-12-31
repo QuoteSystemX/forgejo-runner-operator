@@ -74,8 +74,10 @@ Each `pollInterval`:
    job stays in the list with its `task_id`.
 2. Desired = one EphemeralRunner per `waiting` job handle that does not
    already have one, plus enough idle (handle-less) runners to reach
-   `minRunners`. The total is capped at `maxRunners`. A free slot goes to the
+   `minRunners`. The total is capped at `maxRunners`. A free slot goes to
+   a job of the highest [priority](runnerscaleset.md#priorities), among those to the
    repository with the fewest runners in the set, and there to its oldest job.
+   Every 10 minutes, one job that others of a higher priority pass over goes first.
    Jobs known to be [held](#held-jobs) come after all others, except the one
    being tried again. For its first 5 seconds, a new job is left to an
    idle runner that is online.
@@ -94,7 +96,8 @@ Each `pollInterval`:
    testing, jobs showed `running` while their runners still said
    `Registered`. So 30 seconds after the job stopped waiting, the controller asks Forgejo for
    the runner's status and deletes it only if it isn't `active`.
-5. Write counts and a `Ready` condition to status. A 403 from Forgejo comes
+5. Read which jobs of the active [runs](#runs) need others.
+6. Write counts, the queue and a `Ready` condition to status. A 403 from Forgejo comes
    with a hint about scope ownership.
 
 Runner names are deterministic: `{set}-{hash of the job handle}` for bound
@@ -141,6 +144,21 @@ Between the poll that shows the job waiting and the removal of its runner,
 Forgejo can hand the job over. The runner is deregistered first, right after the
 poll, which leaves a fraction of a second. A job caught in it never runs, and
 Forgejo fails it once it counts as a zombie task (10 minutes by default).
+
+### Runs
+
+The list of active jobs doesn't say which workflow a job belongs to, and leaves out
+the jobs that need others. Both come from
+`GET /repos/{owner}/{repo}/actions/runs/{id}` and its `/jobs`, which need
+`read:repository`. The repository's name is only in the job's `html_url`.
+
+Scale sets of one namespace with the same `spec.forgejo` share what they read, because a
+job of one set often needs one of another set. A run is kept while any of
+them has active jobs of it. Rules that need the run are the only ones that make
+the scaling wait for these requests; the blocked jobs are read after the
+runners are created. One poll reads at most 10 runs of each kind, for at most 5 seconds,
+those it knows nothing of first. A run that can't be read is left alone for a minute.
+While none could ever be read, that goes for all of them: then it is the token.
 
 ### EphemeralRunner controller
 
