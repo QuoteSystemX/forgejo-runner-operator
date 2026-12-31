@@ -17,7 +17,7 @@ stateDiagram-v2
     Pending --> Registered: ephemeral runner registered,\npod created
     Registered --> Running: Forgejo assigned the job
     Running --> Succeeded: runner exited 0,\nor job cancelled
-    Registered --> Failed: pod failed or deleted
+    Registered --> Failed: pod failed, deleted\nor not started in time
     Running --> Failed: runner exited non-zero,\nor pod deleted
     Succeeded --> [*]
     Failed --> [*]
@@ -26,7 +26,7 @@ stateDiagram-v2
 1. **Register.** The operator registers an ephemeral runner at the scale set's scope. The runner's token goes into a Secret named after the EphemeralRunner, which the EphemeralRunner owns.
 2. **Start the pod.** The pod runs `forgejo-runner one-job --wait`. If the runner was created for a specific job, it also gets `--handle`, and Forgejo then hands it that job attempt or nothing.
 3. **Run the job.** Forgejo assigns the job, and the operator sees the runner go `active`.
-4. **Finish.** The runner exits after the job. The dind sidecar is stopped and the pod completes. Forgejo deletes the ephemeral registration itself. When a job is cancelled, Forgejo deletes the registration while the runner still works; the operator then finishes the runner with the reason `RunnerGone`, and its pod is deleted.
+4. **Finish.** The runner exits after the job. The dind sidecar is stopped and the pod completes. Forgejo deletes the ephemeral registration itself. When a job is cancelled, Forgejo deletes the registration while the runner still works; the operator then finishes the runner with the reason `RunnerGone` and deletes its pod.
 5. **Clean up.** On deletion, a finalizer deletes the Forgejo registration if it still exists, for example when the runner never got a job.
 
 ## Status
@@ -37,7 +37,7 @@ stateDiagram-v2
 | `reason`, `message` | Why the phase last changed |
 | `runnerId`, `runnerUuid`, `runnerName` | The registration in Forgejo |
 | `podName` | The runner pod |
-| `conditions` | `Degraded` while Forgejo cannot be reached or refuses the registration, or while the Secret or pod of an earlier runner with the same name still exists (`NameTaken`). `WaitingForJob`: when the runner came online without a job |
+| `conditions` | `Degraded` while Forgejo cannot be reached or refuses the registration, or while the Secret or pod of an earlier runner with the same name still exists (`NameTaken`). `WaitingForJob`: when the runner came online without a job. `PodStarted` is `False` while something keeps the pod from starting, with the reason, such as `Unschedulable` or `ImagePullBackOff` |
 
 ## Debugging
 

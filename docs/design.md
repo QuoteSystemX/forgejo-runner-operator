@@ -155,7 +155,10 @@ Forgejo fails it once it counts as a zombie task (10 minutes by default).
    (`idle` → Registered, `active` → Running).
 4. When the pod finishes: Succeeded or Failed. When Forgejo has already
    removed the runner (job finished or cancelled): Succeeded at once, because
-   a runner removed on cancel would run its job to the end. The scale set deletes finished
+   a runner removed on cancel would run its job to the end. That pod is deleted with
+   a grace period of 10 seconds: a stopped runner spends the rest of a longer one
+   on sending a log Forgejo refuses. A pod whose runner has not started after `podStartTimeout`
+   is deleted and its runner Failed. The scale set deletes finished
    runners (Failed ones after an hour). A finalizer `DELETE`s the Forgejo registration in case the runner
    never ran a job (Forgejo only removes ephemeral runners that did).
 

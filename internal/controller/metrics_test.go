@@ -198,7 +198,7 @@ func TestStatusInterval(t *testing.T) {
 		{"bound, waiting for its job", er, 5 * time.Second, jobPickupInterval},
 		{"bound, online without its job", boundOnline, 5 * time.Second, jobPickupInterval},
 		{"bound, past the pickup window", er, jobPickupWindow, runnerStatusInterval},
-		{"bound, already running", running, 5 * time.Second, runnerStatusInterval},
+		{"bound, already running", running, 5 * time.Second, runningCheckInterval},
 		{"idle, starting", idle, 5 * time.Second, jobPickupInterval},
 		{"idle, online", idleOnline, 5 * time.Second, runnerStatusInterval},
 	} {

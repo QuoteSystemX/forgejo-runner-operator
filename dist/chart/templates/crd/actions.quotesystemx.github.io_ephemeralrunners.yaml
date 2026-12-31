@@ -314,6 +314,13 @@ spec:
                   type: string
                 minItems: 1
                 type: array
+              podStartTimeout:
+                default: 10m
+                description: |-
+                  PodStartTimeout is how long the runner may take to start. After that it
+                  fails and its job gets a new one. It has to cover waiting for a node and
+                  pulling images.
+                type: string
               runnerImage:
                 default: code.forgejo.org/forgejo/runner:13.3.0
                 description: RunnerImage is the forgejo-runner image (>= 12.8, for

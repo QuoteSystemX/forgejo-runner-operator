@@ -73,7 +73,7 @@ Also labelled by `namespace` and `scaleset`.
 
 | Metric | Type | Meaning |
 |---|---|---|
-| `forgejo_runner_operator_runners_completed_total` | counter | EphemeralRunners that finished, by `phase` (`Succeeded`, `Failed`) and `reason` (`JobFinished`, `RunnerGone`, `RunnerFailed`, `PodDeleted`, `InvalidConfig`). |
+| `forgejo_runner_operator_runners_completed_total` | counter | EphemeralRunners that finished, by `phase` (`Succeeded`, `Failed`) and `reason` (`JobFinished`, `RunnerGone`, `RunnerFailed`, `PodDeleted`, `PodNotStarted`, `InvalidConfig`). |
 | `forgejo_runner_operator_runner_startup_seconds` | histogram | For runners created for a job: time from the EphemeralRunner's creation until Forgejo reports the runner busy. Covers registration, pod scheduling, image pulls and the runner fetching its job. |
 | `forgejo_runner_operator_job_queue_seconds` | histogram | Time from the scale set first seeing a job waiting until the runner created for it starts it. It is higher than startup time when `maxRunners` holds the job back. |
 

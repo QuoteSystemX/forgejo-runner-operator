@@ -327,6 +327,7 @@ func (in *RunnerTemplate) DeepCopyInto(out *RunnerTemplate) {
 		*out = new(DinDConfig)
 		(*in).DeepCopyInto(*out)
 	}
+	out.PodStartTimeout = in.PodStartTimeout
 	in.Template.DeepCopyInto(&out.Template)
 }
 
