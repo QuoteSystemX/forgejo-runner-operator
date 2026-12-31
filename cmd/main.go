@@ -223,6 +223,7 @@ func main() {
 	}
 	if err := (&controller.EphemeralRunnerReconciler{
 		Client:         mgr.GetClient(),
+		APIReader:      mgr.GetAPIReader(),
 		Scheme:         mgr.GetScheme(),
 		Recorder:       mgr.GetEventRecorder("ephemeralrunner-controller"),
 		CacheKeySecret: cacheKey,

@@ -12,10 +12,16 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 
 	actionsv1alpha1 "github.com/duchaineo1/forgejo-runner-operator/api/v1alpha1"
 	"github.com/duchaineo1/forgejo-runner-operator/internal/forgejo"
 )
+
+// concurrently lets a controller work on several objects at once: with one at a
+// time, every runner waits for the others' calls, and one set whose Forgejo
+// doesn't answer holds up all others.
+var concurrently = controller.Options{MaxConcurrentReconciles: 10}
 
 // ForgejoClientFactory builds a Forgejo API client for a ForgejoConfig in a
 // namespace. Tests swap it out to talk to a fake server.
