@@ -29,18 +29,20 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 // fakeS3 is as much of S3 as the server uses, in memory. The end-to-end test
-// uses a real MinIO.
+// uses a real S3 server.
 type fakeS3 struct {
 	mu      sync.Mutex
 	objects map[string]fakeObject
 	uploads map[string]map[int][]byte
 	now     func() time.Time
 	fail    bool
+	noParts atomic.Bool // refuses parts before reading them
 }
 
 type fakeObject struct {
@@ -109,6 +111,10 @@ func s3Body(r *http.Request) ([]byte, error) {
 }
 
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if f.noParts.Load() && r.URL.Query().Has("partNumber") {
+		s3Error(w, http.StatusServiceUnavailable, "SlowDown")
+		return
+	}
 	body, err := s3Body(r)
 	if err != nil {
 		s3Error(w, http.StatusBadRequest, "IncompleteBody")

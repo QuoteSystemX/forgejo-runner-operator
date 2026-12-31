@@ -37,6 +37,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -327,9 +328,9 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request, c *caller) error
 		return err
 	}
 	size := end - start + 1
-	body := &countingReader{r: io.LimitReader(r.Body, size)}
+	body := &clientBody{r: r.Body, left: size}
 	err = s.store.writeChunk(r.Context(), u, start, size, body)
-	if err != nil && body.n < size {
+	if err != nil && body.short.Load() {
 		return &httpError{http.StatusBadRequest, "the body is shorter than its Content-Range"}
 	}
 	if err != nil {
@@ -338,14 +339,24 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request, c *caller) error
 	return reply(w, http.StatusOK, struct{}{})
 }
 
-type countingReader struct {
-	r io.Reader
-	n int64
+// clientBody reads the next left bytes of a request's body. It tells a client
+// that sent less from S3 that did not take all: only the first is the client's
+// fault.
+type clientBody struct {
+	r     io.Reader
+	left  int64
+	short atomic.Bool // S3's client may still read after it has returned
 }
 
-func (c *countingReader) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
-	c.n += int64(n)
+func (b *clientBody) Read(p []byte) (int, error) {
+	if b.left == 0 {
+		return 0, io.EOF
+	}
+	n, err := b.r.Read(p[:min(int64(len(p)), b.left)])
+	b.left -= int64(n)
+	if err != nil && b.left > 0 {
+		b.short.Store(true)
+	}
 	return n, err
 }
 

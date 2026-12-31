@@ -17,7 +17,7 @@ Jobs never get the S3 keys and don't talk to S3. Without a cache server, caching
 
 ## Turn it on
 
-Create a bucket, and put keys that may read, write, list and delete in it into a Secret next to the operator:
+Create a bucket and keys for it. The keys need `s3:ListBucket` on the bucket, and on its objects `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListMultipartUploadParts` and `s3:AbortMultipartUpload`. Put them into a Secret next to the operator:
 
 ```bash
 kubectl -n forgejo-runner-operator-system create secret generic cache-s3 \
@@ -73,5 +73,7 @@ Once an hour the server removes entries not restored for `maxAge`, entries repla
 
 - **A cache that is down doesn't fail jobs.** Restoring misses, and saving gives a warning.
 - **Entries come in chunks of at least 5 MiB.** `actions/cache` sends 32 MiB, unless `upload-chunk-size` says otherwise.
+- **An upload can leave parts in the bucket** if the server is killed just as it begins. If your S3 server doesn't remove such parts by itself, give the bucket a lifecycle rule that aborts incomplete multipart uploads after a day.
+- **Release candidates up to v0.5.0-rc.8** ran a cache server for each scale set, turned on by `spec.cache`. Take that out of your scale sets before you upgrade, or delete the objects named `<scale set>-cache` by hand: the operator no longer knows them.
 - **S3 behind a private CA** is not supported yet.
 - **Deleting the chart** leaves the entries in the bucket and the key's Secret.

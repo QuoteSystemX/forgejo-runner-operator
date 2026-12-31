@@ -32,6 +32,7 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -204,7 +205,8 @@ func main() {
 		// At once, not with the first runner: the cache server's pod waits for it.
 		if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
 			_, err := controller.EnsureCacheKey(ctx, mgr.GetClient(), cacheKey)
-			return err
+			// A runner of a set that is there already may have been faster.
+			return client.IgnoreAlreadyExists(err)
 		})); err != nil {
 			setupLog.Error(err, "unable to set up the cache key")
 			os.Exit(1)

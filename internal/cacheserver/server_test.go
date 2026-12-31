@@ -466,11 +466,17 @@ func TestStorageFails(t *testing.T) {
 	if get("/readyz") != 200 || get("/healthz") != 200 {
 		t.Error("not ready")
 	}
+	j := f.job("acme/app", "")
+	id := j.reserve("big")
+	f.s3.noParts.Store(true)
+	if code := j.chunk(id, 0, make([]byte, minPart)); code != 500 {
+		t.Errorf("S3 refuses a part: %d", code)
+	}
 	f.s3.fail = true
 	if get("/readyz") != 503 || get("/healthz") != 200 {
 		t.Error("ready without S3, or not alive")
 	}
-	w := f.job("acme/app", "").do("GET", "/cache?keys=k&version=v", nil)
+	w := j.do("GET", "/cache?keys=k&version=v", nil)
 	if w.Code != 500 || strings.Contains(w.Body.String(), "AccessDenied") {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
