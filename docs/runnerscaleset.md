@@ -102,7 +102,7 @@ A run that waits for approval doesn't show up: Forgejo doesn't list its jobs.
 
 ## Run details
 
-Which workflow, event and branch a job belongs to, which jobs need others, and how a job ended is only in Forgejo's workflow runs. The operator reads it when the token also has the permission `read:repository` (part of `write:repository`), its owner can see the repository, and Forgejo is version 17 or newer (16 for `Repository` scope). Without it, everything else works as usual: rules with `workflows`, `events` or `refs` match nothing, `NeedsOtherJobs` is missing, and the [job results](metrics.md#job-results) are `unknown`.
+Which workflow, event and branch a job belongs to, which jobs need others, and how a job ended is only in Forgejo's workflow runs. The operator reads it when the token also has the permission `read:repository` (part of `write:repository`), its owner can see the repository, and Forgejo is version 17 or newer (for `Repository` scope 16, except for how a job ended). Without it, everything else works as usual: rules with `workflows`, `events` or `refs` match nothing, `NeedsOtherJobs` is missing, and the [job results](metrics.md#job-results) are `unknown`.
 
 The condition `RunDetails` tells: `True`, or `False` with the cause, such as `Forbidden`. It appears with the first job, and never with an older Forgejo. To stay cheap for Forgejo, each run is read once, and again every 30 seconds while it has jobs that need others.
 

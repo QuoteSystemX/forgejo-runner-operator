@@ -377,6 +377,9 @@ func (r *RunnerScaleSetReconciler) createRunner(
 	if err := r.Create(ctx, er); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("creating EphemeralRunner: %w", err)
 	}
+	if job.Handle != "" {
+		expectJobResult(rss.Namespace, rss.Name, times.repository)
+	}
 	return nil
 }
 

@@ -623,14 +623,15 @@ func (r *EphemeralRunnerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 func (r *EphemeralRunnerReconciler) recordJobFinished(
 	ctx context.Context, er *actionsv1alpha1.EphemeralRunner, wasRunning bool,
 ) {
-	if er.Spec.JobHandle == "" {
-		return
+	failed := er.Status.Phase == actionsv1alpha1.EphemeralRunnerFailed
+	if er.Spec.JobHandle == "" || failed && !wasRunning {
+		return // it never had a job
 	}
 	job, err := r.readJob(ctx, er)
 	if err != nil {
 		logf.FromContext(ctx).V(1).Info("the job's result is unknown", "jobId", er.Spec.JobID, "cause", err.Error())
 	}
-	if result := jobResult(er, job, wasRunning); result != "" {
+	if result := jobResult(job, failed, wasRunning); result != "" {
 		recordJobResult(er, result, job)
 	}
 }
@@ -646,6 +647,8 @@ func (r *EphemeralRunnerReconciler) readJob(
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, runReadTimeout)
+	defer cancel()
 	job, err := fc.GetJob(ctx, er.Spec.JobRepository, er.Spec.JobID)
 	if err != nil || job.Handle != er.Spec.JobHandle {
 		return nil, err
@@ -655,13 +658,12 @@ func (r *EphemeralRunnerReconciler) readJob(
 
 // jobResult returns how the job of a finished runner ended, or "" if the runner
 // never had it. job is nil if Forgejo didn't tell.
-func jobResult(er *actionsv1alpha1.EphemeralRunner, job *forgejo.Job, wasRunning bool) string {
-	failed := er.Status.Phase == actionsv1alpha1.EphemeralRunnerFailed
+func jobResult(job *forgejo.Job, failed, wasRunning bool) string {
 	switch {
-	case failed && !wasRunning:
-		return ""
 	case job == nil:
 		return jobResultUnknown
+	case !wasRunning && (job.Status == forgejo.JobStatusWaiting || job.Status == forgejo.JobStatusBlocked):
+		return ""
 	case job.Status == forgejo.JobStatusSuccess, job.Status == forgejo.JobStatusCancelled:
 		return job.Status
 	case failed:

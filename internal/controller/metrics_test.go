@@ -145,31 +145,27 @@ func TestRecordRunnerFinished(t *testing.T) {
 }
 
 func TestJobResult(t *testing.T) {
-	const succeeded, failed = actionsv1alpha1.EphemeralRunnerSucceeded, actionsv1alpha1.EphemeralRunnerFailed
 	for _, tc := range []struct {
-		name       string
-		phase      actionsv1alpha1.EphemeralRunnerPhase
-		status     string // of the job, "" if it can't be read
-		wasRunning bool
-		want       string
+		name               string
+		status             string // of the job, "" if it can't be read
+		failed, wasRunning bool
+		want               string
 	}{
-		{"passed", succeeded, "success", true, "success"},
-		{"over before the runner was seen busy", succeeded, "failure", false, "failure"},
-		{"cancelled", succeeded, "cancelled", true, "cancelled"},
-		{"result can't be read", succeeded, "", true, jobResultUnknown},
-		{"runner died in the job", failed, "running", true, jobResultLost},
-		{"runner was stopped in the job", failed, "failure", true, jobResultLost},
-		{"runner died after the job", failed, "success", true, "success"},
-		{"runner never had the job", failed, "waiting", false, ""},
-		{"someone else ran the job", failed, "success", false, ""},
-		{"pod never started, result can't be read", failed, "", false, ""},
+		{"passed", "success", false, true, "success"},
+		{"over before the runner was seen busy", "failure", false, false, "failure"},
+		{"cancelled", "cancelled", false, true, "cancelled"},
+		{"result can't be read", "", false, true, jobResultUnknown},
+		{"runner died in the job", "running", true, true, jobResultLost},
+		{"runner was stopped in the job", "failure", true, true, jobResultLost},
+		{"runner died after the job", "success", true, true, "success"},
+		{"held job whose runner was removed", "blocked", false, false, ""},
+		{"waiting job whose runner was removed", "waiting", false, false, ""},
 	} {
-		er := &actionsv1alpha1.EphemeralRunner{Status: actionsv1alpha1.EphemeralRunnerStatus{Phase: tc.phase}}
 		var job *forgejo.Job
 		if tc.status != "" {
 			job = &forgejo.Job{Status: tc.status}
 		}
-		if got := jobResult(er, job, tc.wasRunning); got != tc.want {
+		if got := jobResult(job, tc.failed, tc.wasRunning); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}

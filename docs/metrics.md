@@ -91,7 +91,7 @@ Labelled by `namespace`, `scaleset` and `repository`, for the runners created fo
 | `forgejo_runner_operator_jobs_completed_total` | counter | Jobs that ended, by `result`: `success`, `failure`, `cancelled`, `lost` (the runner failed or its pod was removed in the middle of the job; Forgejo shows such a job as failed) or `unknown`. |
 | `forgejo_runner_operator_job_duration_seconds` | histogram | How long the jobs that succeeded or failed ran, from Forgejo's times, without the time in the queue. |
 
-When a runner is done, the operator asks Forgejo once how its job ended. That needs Forgejo 17 or newer and what [Run details](runnerscaleset.md#run-details) need. Without it every result is `unknown`, and there are no durations. An attempt counts as `unknown` too when the job was started again before the operator asked.
+When a runner is done, the operator asks Forgejo once how its job ended. That needs Forgejo 17 or newer and what [Run details](runnerscaleset.md#run-details) need. Without it every result is `unknown`, and there are no durations. An attempt counts as `unknown` too when the job was started again before the operator asked. Jobs whose `EphemeralRunner` somebody deleted are not counted.
 
 ## Forgejo API
 

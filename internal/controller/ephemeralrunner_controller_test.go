@@ -324,11 +324,8 @@ var _ = Describe("EphemeralRunner controller", func() {
 		Expect(err).NotTo(HaveOccurred())
 		setPodPhase(er, corev1.PodRunning, 0)
 		fake.setRunnerStatus(1, "active")
-		before := testutil.CollectAndCount(jobsCompleted)
 		_, err = reconcileRunner(er)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(testutil.CollectAndCount(jobsCompleted)).To(Equal(before+len(jobResults)),
-			"the series exist before the job ends")
 
 		started := time.Now().Add(-time.Minute)
 		stopped := started.Add(30 * time.Second)
@@ -347,6 +344,21 @@ var _ = Describe("EphemeralRunner controller", func() {
 		var m dto.Metric
 		Expect(jobDuration.WithLabelValues(namespace, "linux", "acme/web").(prometheus.Metric).Write(&m)).To(Succeed())
 		Expect(m.GetHistogram().GetSampleSum()).To(BeNumerically("~", 30, 0.01))
+	})
+
+	It("doesn't take the result of another attempt for the runner's", func() {
+		er := newRunner("linux-attempt", "handle-a1")
+		er.Spec.JobRepository = "acme/web"
+		Expect(k8sClient.Create(ctx, er)).To(Succeed())
+		_, err := reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		fake.setOneJob(forgejo.Job{ID: 42, Handle: "handle-a2", Status: forgejo.JobStatusSuccess})
+		unknown := jobsCompleted.WithLabelValues(namespace, "linux", "acme/web", jobResultUnknown)
+		before := testutil.ToFloat64(unknown)
+		setPodPhase(er, corev1.PodSucceeded, 0)
+		_, err = reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(testutil.ToFloat64(unknown)).To(Equal(before + 1))
 	})
 
 	It("keeps a runner whose pod the cache doesn't have yet", func() {

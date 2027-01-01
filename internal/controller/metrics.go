@@ -214,12 +214,16 @@ func recordJobStarted(er *actionsv1alpha1.EphemeralRunner, now time.Time) {
 		}
 	}
 	jobQueue.WithLabelValues(ns, name).Observe(now.Sub(firstSeen).Seconds())
+}
 
-	// Prometheus doesn't count a series' first value as an increase, so the
-	// counters have to be there before the job ends.
+// expectJobResult creates the series a job will be counted in. Prometheus
+// doesn't count a series' first value as an increase, so they have to be there
+// before the job ends.
+func expectJobResult(namespace, scaleSet, repository string) {
 	for _, result := range jobResults {
-		jobsCompleted.WithLabelValues(ns, name, er.Spec.JobRepository, result)
+		jobsCompleted.WithLabelValues(namespace, scaleSet, repository, result)
 	}
+	jobDuration.WithLabelValues(namespace, scaleSet, repository)
 }
 
 // recordJobResult counts the job of a finished runner. job is nil if unknown.
