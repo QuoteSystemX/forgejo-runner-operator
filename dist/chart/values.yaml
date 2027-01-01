@@ -18,6 +18,11 @@ controllerManager:
       - "--leader-elect"
       - "--metrics-bind-address=:8443"
       - "--health-probe-bind-address=:8081"
+    # Environment variables of the operator, such as a proxy. NO_PROXY has to
+    # cover the Kubernetes API: the cluster's service addresses.
+    # env:
+    #   HTTPS_PROXY: http://proxy.example.com:3128
+    #   NO_PROXY: 10.0.0.0/8,.svc,.cluster.local
     resources:
       limits:
         cpu: 500m
@@ -52,6 +57,11 @@ controllerManager:
       type: RuntimeDefault
   terminationGracePeriodSeconds: 10
   serviceAccountName: forgejo-runner-operator-controller-manager
+  # serviceAccount:
+  #   annotations: {}
+  # Extra labels of the operator's pods.
+  # pod:
+  #   labels: {}
 
 # [CACHE]: One actions/cache server for all runners. It runs next to the
 # operator and keeps everything in an S3 bucket. See docs/cache.md.
@@ -98,8 +108,7 @@ crd:
   # Enabling this option adds the "helm.sh/resource-policy": keep
   # annotation to the CRD, ensuring it remains installed even when
   # the Helm release is uninstalled.
-  # NOTE: Removing the CRDs will also remove all cert-manager CR(s)
-  # (Certificates, Issuers, ...) due to garbage collection.
+  # NOTE: Removing the CRDs also removes all scale sets and their runners.
   keep: true
 
 # [METRICS]: Set to true to generate manifests for exporting metrics.
@@ -112,7 +121,8 @@ metrics:
 prometheus:
   enable: false
 
-# [CERT-MANAGER]: To enable cert-manager injection to webhooks set true
+# [CERT-MANAGER]: Set to true for a cert-manager certificate on the metrics
+# endpoint instead of a self-signed one
 certmanager:
   enable: false
 

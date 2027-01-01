@@ -105,7 +105,7 @@ jobs:
 Push it and watch a runner come and go:
 
 ```bash
-kubectl -n ci get runnerscaleset,ephemeralrunners,pods -w
+watch kubectl -n ci get runnerscaleset,ephemeralrunners,pods
 ```
 
 !!! tip "Pick labels no other runner has"

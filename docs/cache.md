@@ -44,7 +44,7 @@ cache:
 | `cache.s3.secretName` | | Secret with the keys. Without it, the pod uses its cloud identity, which you bind through `cache.serviceAccount.annotations`. |
 | `cache.s3.caConfigMap` | | ConfigMap next to the operator with the CA certificates of the S3 server, for one behind a private CA. Any key, PEM. Trusted on top of the system CAs, and read when the pod starts. |
 | `cache.maxAge` | `168h` | Entries nobody restored for this long are removed |
-| `cache.maxRepositorySize` | `10Gi` | How much one repository may keep, and so the size of its largest entry |
+| `cache.maxRepositorySize` | `10Gi` | How much one repository may keep, and so the size of its largest entry, which can never be above 48 GiB |
 | `cache.replicas` | `1` | The server keeps nothing in memory, so more replicas can share the bucket |
 | `cache.resources` | | Resources of the cache server |
 
