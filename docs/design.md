@@ -314,9 +314,9 @@ template hash only when set, so turning the cache on replaces idle runners.
   a file or annotation), then exec one-job.
 - **Token scope.** Forgejo checks ownership, not collaborator rights: a
   repository admin who doesn't own the repository gets `403 user should be
-  the owner of the repo`. Still to confirm: the minimal permission per scope
-  (`write:admin`, `write:organization`, `write:repository`, `write:user`),
-  and whether a site administrator's token works at every scope.
+  the owner of the repo`. `write:repository` and `write:organization` are
+  confirmed for their scopes. Still to confirm: `write:user` and `write:admin`
+  for theirs, and whether a site administrator's token works at every scope.
 - **Many scale sets on one instance.** Each set polls separately. If that
   gets chatty, share one poll per (url, scope, token) and fan out.
 - **Image caches.** `actions/cache` is covered (see [Cache](#cache)), but per-pod

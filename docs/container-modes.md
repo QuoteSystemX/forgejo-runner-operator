@@ -86,7 +86,7 @@ The image needs `sh`, and `node` on its `PATH` for JavaScript actions; with a ca
 
 ### Upgrading from 0.4
 
-Up to 0.4 the tools came from `runnerImage`. Move that image to `jobImage` and drop `runnerImage`. If it was built from the forgejo-runner image, its user is 1000, so also set `runAsUser: 1000` in the `securityContext` of the `runner` container. The same goes for a set that names such an image in its pod template.
+Up to 0.4 the tools came from `runnerImage`. Move that image to `jobImage` and drop `runnerImage`. If it is just the default, `code.forgejo.org/forgejo/runner`, only drop it. If it was built from the forgejo-runner image, its user is 1000, so also set `runAsUser: 1000` in the `securityContext` of the `runner` container. The same goes for a set that names such an image in its pod template.
 
 ### Your own image
 
