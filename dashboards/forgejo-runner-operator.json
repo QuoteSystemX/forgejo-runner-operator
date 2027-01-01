@@ -395,7 +395,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(increase(forgejo_runner_operator_runners_completed_total{namespace=~\"$namespace\", scaleset=~\"$scaleset\", phase=\"Succeeded\"}[$__range]))",
+          "expr": "sum(increase(forgejo_runner_operator_runners_completed_total{namespace=~\"$namespace\", scaleset=~\"$scaleset\", phase=\"Succeeded\"}[$__range])) or vector(0)",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -464,7 +464,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(increase(forgejo_runner_operator_runners_completed_total{namespace=~\"$namespace\", scaleset=~\"$scaleset\", phase=\"Failed\"}[$__range]))",
+          "expr": "sum(increase(forgejo_runner_operator_runners_completed_total{namespace=~\"$namespace\", scaleset=~\"$scaleset\", phase=\"Failed\"}[$__range])) or vector(0)",
           "legendFormat": "",
           "refId": "A",
           "range": false,
