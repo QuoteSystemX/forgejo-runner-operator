@@ -289,7 +289,7 @@ spec:
                   runners, which take any job matching their labels.
                 type: string
               jobId:
-                description: JobID is the Forgejo job the handle belongs to, for display.
+                description: JobID is the Forgejo job the handle belongs to.
                 format: int64
                 type: integer
               jobImage:
@@ -298,6 +298,11 @@ spec:
                   label names the image). It needs a shell and the tools the jobs use, not
                   forgejo-runner: the operator adds that from RunnerImage. Defaults to
                   GitHub's public ghcr.io/actions/actions-runner.
+                type: string
+              jobRepository:
+                description: |-
+                  JobRepository is the repository of that job, as "owner/name". Empty when
+                  Forgejo doesn't tell it.
                 type: string
               labels:
                 description: |-

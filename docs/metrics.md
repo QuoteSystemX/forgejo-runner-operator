@@ -36,7 +36,7 @@ With [two replicas](getting-started.md#two-replicas), scrape each pod, as the Se
 
 ## Grafana dashboard
 
-[`dashboards/forgejo-runner-operator.json`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dashboards/forgejo-runner-operator.json) shows the metrics below: scale set sizes against `minRunners` and `maxRunners`, why jobs wait, job queue and runner startup times, runner outcomes, Forgejo API health, the job cache, and the controllers' reconcile errors and work queues. Import it in Grafana (*Dashboards → New → Import*) and pick your Prometheus data source. With the Grafana Operator:
+[`dashboards/forgejo-runner-operator.json`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dashboards/forgejo-runner-operator.json) shows the metrics below: scale set sizes against `minRunners` and `maxRunners`, why jobs wait, job results per repository, job queue and runner startup times, runner outcomes, Forgejo API health, the job cache, and the controllers' reconcile errors and work queues. Import it in Grafana (*Dashboards → New → Import*) and pick your Prometheus data source. With the Grafana Operator:
 
 ```yaml
 apiVersion: grafana.integreatly.org/v1beta1
@@ -82,11 +82,22 @@ Also labelled by `namespace` and `scaleset`.
 
 Both histograms are only as fine as the polling: a runner created for a job is checked every 2 seconds until it is seen busy (for up to 2 minutes, then every 15 seconds), and a job is first seen within one `pollInterval`, which the queue time does not include. Idle runners (from `minRunners`) are not observed, since how long they wait for a job says nothing about the operator. When the operator restarts, it forgets when it first saw the jobs that are still waiting, and their queue time counts from its first poll after the restart.
 
+## Job results
+
+Labelled by `namespace`, `scaleset` and `repository`, for the runners created for a job.
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `forgejo_runner_operator_jobs_completed_total` | counter | Jobs that ended, by `result`: `success`, `failure`, `cancelled`, `lost` (the runner failed or its pod was removed in the middle of the job; Forgejo shows such a job as failed) or `unknown`. |
+| `forgejo_runner_operator_job_duration_seconds` | histogram | How long the jobs that succeeded or failed ran, from Forgejo's times, without the time in the queue. |
+
+When a runner is done, the operator asks Forgejo once how its job ended. That needs Forgejo 17 or newer and what [Run details](runnerscaleset.md#run-details) need. Without it every result is `unknown`, and there are no durations. An attempt counts as `unknown` too when the job was started again before the operator asked.
+
 ## Forgejo API
 
 | Metric | Type | Meaning |
 |---|---|---|
-| `forgejo_runner_operator_forgejo_requests_total` | counter | Forgejo API calls, by `operation` (`list_jobs`, `register_runner`, `get_runner`, `list_runners`, `delete_runner`, `declare_runner`, `get_run`, `list_run_jobs`) and `code` (the HTTP status, or `error` when no answer came). While the token lacks `read:repository`, `get_run` or `list_run_jobs` gets a 403 about once a minute; see [Run details](runnerscaleset.md#run-details). |
+| `forgejo_runner_operator_forgejo_requests_total` | counter | Forgejo API calls, by `operation` (`list_jobs`, `register_runner`, `get_runner`, `list_runners`, `delete_runner`, `declare_runner`, `get_run`, `list_run_jobs`, `get_job`) and `code` (the HTTP status, or `error` when no answer came). While the token lacks `read:repository`, `get_run` or `list_run_jobs` gets a 403 about once a minute, and `get_job` one for each finished job; see [Run details](runnerscaleset.md#run-details). |
 | `forgejo_runner_operator_forgejo_request_duration_seconds` | histogram | API call latency, by `operation`. |
 
 ## Job cache
@@ -155,6 +166,10 @@ spec:
 Some useful queries:
 
 ```promql
+# Share of failed jobs per repository over a day, without the cancelled ones
+sum by (repository) (increase(forgejo_runner_operator_jobs_completed_total{result="failure"}[1d]))
+  / sum by (repository) (increase(forgejo_runner_operator_jobs_completed_total{result=~"success|failure"}[1d]))
+
 # 90th percentile time from a job queueing to it starting, per scale set
 histogram_quantile(0.9, sum by (namespace, scaleset, le) (rate(forgejo_runner_operator_job_queue_seconds_bucket[1h])))
 

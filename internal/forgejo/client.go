@@ -70,6 +70,32 @@ type Job struct {
 	RunsOn  []string `json:"runs_on"`
 	TaskID  int64    `json:"task_id"`
 	Status  string   `json:"status"`
+	// Steps are only in the answer of GetJob.
+	Steps []JobStep `json:"steps"`
+}
+
+// JobStep is when one step of a job ran. The setting up and the cleaning up of
+// the job are steps too.
+type JobStep struct {
+	Started *time.Time `json:"started"`
+	Stopped *time.Time `json:"stopped"`
+}
+
+// Duration returns how long a finished job ran, 0 if unknown.
+func (j Job) Duration() time.Duration {
+	var started, stopped time.Time
+	for _, s := range j.Steps {
+		if s.Started != nil && (started.IsZero() || s.Started.Before(started)) {
+			started = *s.Started
+		}
+		if s.Stopped != nil && s.Stopped.After(stopped) {
+			stopped = *s.Stopped
+		}
+	}
+	if started.IsZero() {
+		return 0
+	}
+	return max(stopped.Sub(started), 0)
 }
 
 // Repository returns the job's repository as "owner/name", which Forgejo tells
@@ -102,6 +128,13 @@ const JobStatusWaiting = "waiting"
 
 // JobStatusRunning is the status of a job a runner has taken.
 const JobStatusRunning = "running"
+
+// Statuses of a finished job.
+const (
+	JobStatusSuccess   = "success"
+	JobStatusFailure   = "failure"
+	JobStatusCancelled = "cancelled"
+)
 
 // RunnerStatusActive is the status of a runner that has a job.
 const RunnerStatusActive = "active"
@@ -226,9 +259,27 @@ func (c *Client) ListRunJobs(ctx context.Context, repository string, id int64) (
 	return jobs, err
 }
 
+// GetJob returns a job of a repository ("owner/name") with its steps, whatever
+// its status. It needs Forgejo 17 and the same access as GetRun.
+func (c *Client) GetJob(ctx context.Context, repository string, id int64) (*Job, error) {
+	var job Job
+	if err := c.do(ctx, "get_job", http.MethodGet, jobPath(repository, id), nil, nil, &job); err != nil {
+		return nil, err
+	}
+	return &job, nil
+}
+
 func runPath(repository string, id int64) string {
+	return actionsPath(repository) + "/runs/" + strconv.FormatInt(id, 10)
+}
+
+func jobPath(repository string, id int64) string {
+	return actionsPath(repository) + "/jobs/" + strconv.FormatInt(id, 10)
+}
+
+func actionsPath(repository string) string {
 	owner, name, _ := strings.Cut(repository, "/")
-	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/actions/runs/" + strconv.FormatInt(id, 10)
+	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/actions"
 }
 
 // RegisterRunner registers a runner. Ephemeral runners are deleted by

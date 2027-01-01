@@ -1057,6 +1057,564 @@
     },
     {
       "type": "row",
+      "title": "Jobs",
+      "collapsed": false,
+      "id": 31,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 23
+      },
+      "panels": []
+    },
+    {
+      "type": "table",
+      "title": "Jobs per repository",
+      "description": "Jobs that ended in the dashboard's time range. Passed, Failed and Cancelled: the result in Forgejo. Lost: the runner failed in the middle of the job. Unknown: the operator could not read the result, see the docs for what it needs. Average: how long the passed and failed ones ran.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "custom": {
+            "align": "center",
+            "width": 54
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Repository"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "custom.width",
+                "value": null
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Passed"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 78
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Failed"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 78
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cancelled"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 86
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Lost"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 78
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Unknown"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 78
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Average"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 86
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "md",
+        "sortBy": [
+          {
+            "displayName": "Repository",
+            "desc": false
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (repository) (increase(forgejo_runner_operator_jobs_completed_total{namespace=~\"$namespace\", scaleset=~\"$scaleset\", result=\"success\"}[$__range]))",
+          "legendFormat": "",
+          "refId": "A",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (repository) (increase(forgejo_runner_operator_jobs_completed_total{namespace=~\"$namespace\", scaleset=~\"$scaleset\", result=\"failure\"}[$__range]))",
+          "legendFormat": "",
+          "refId": "B",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (repository) (increase(forgejo_runner_operator_jobs_completed_total{namespace=~\"$namespace\", scaleset=~\"$scaleset\", result=\"cancelled\"}[$__range]))",
+          "legendFormat": "",
+          "refId": "C",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (repository) (increase(forgejo_runner_operator_jobs_completed_total{namespace=~\"$namespace\", scaleset=~\"$scaleset\", result=\"lost\"}[$__range]))",
+          "legendFormat": "",
+          "refId": "D",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (repository) (increase(forgejo_runner_operator_jobs_completed_total{namespace=~\"$namespace\", scaleset=~\"$scaleset\", result=\"unknown\"}[$__range]))",
+          "legendFormat": "",
+          "refId": "E",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (repository) (increase(forgejo_runner_operator_job_duration_seconds_sum{namespace=~\"$namespace\", scaleset=~\"$scaleset\"}[$__range])) / sum by (repository) (increase(forgejo_runner_operator_job_duration_seconds_count{namespace=~\"$namespace\", scaleset=~\"$scaleset\"}[$__range]))",
+          "legendFormat": "",
+          "refId": "F",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "repository": 0,
+              "Value #A": 1,
+              "Value #B": 2,
+              "Value #C": 3,
+              "Value #D": 4,
+              "Value #E": 5,
+              "Value #F": 6
+            },
+            "renameByName": {
+              "repository": "Repository",
+              "Value #F": "Average",
+              "Value #A": "Passed",
+              "Value #B": "Failed",
+              "Value #C": "Cancelled",
+              "Value #D": "Lost",
+              "Value #E": "Unknown"
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 24
+      },
+      "id": 32,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Jobs finished",
+      "description": "Jobs that ended, by result.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 80,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "axisSoftMin": 0
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "success"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "failure"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cancelled"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "gray"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lost"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "unknown"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (result) (increase(forgejo_runner_operator_jobs_completed_total{namespace=~\"$namespace\", scaleset=~\"$scaleset\"}[$__interval]))",
+          "legendFormat": "{{result}}",
+          "refId": "A",
+          "range": true,
+          "interval": "5m"
+        }
+      ],
+      "gridPos": {
+        "h": 9,
+        "w": 6,
+        "x": 12,
+        "y": 24
+      },
+      "id": 33,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Job duration",
+      "description": "How long jobs that passed or failed ran, without the time in the queue. Quantiles over the $window window.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisSoftMin": 0
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(forgejo_runner_operator_job_duration_seconds_bucket{namespace=~\"$namespace\", scaleset=~\"$scaleset\"}[$window])))",
+          "legendFormat": "p50",
+          "refId": "A",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "histogram_quantile(0.9, sum by (le) (rate(forgejo_runner_operator_job_duration_seconds_bucket{namespace=~\"$namespace\", scaleset=~\"$scaleset\"}[$window])))",
+          "legendFormat": "p90",
+          "refId": "B",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(forgejo_runner_operator_job_duration_seconds_bucket{namespace=~\"$namespace\", scaleset=~\"$scaleset\"}[$window])))",
+          "legendFormat": "p99",
+          "refId": "C",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(rate(forgejo_runner_operator_job_duration_seconds_sum{namespace=~\"$namespace\", scaleset=~\"$scaleset\"}[$window])) / sum(rate(forgejo_runner_operator_job_duration_seconds_count{namespace=~\"$namespace\", scaleset=~\"$scaleset\"}[$window]))",
+          "legendFormat": "mean",
+          "refId": "D",
+          "range": true
+        }
+      ],
+      "gridPos": {
+        "h": 9,
+        "w": 6,
+        "x": 18,
+        "y": 24
+      },
+      "id": 34,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      }
+    },
+    {
+      "type": "row",
       "title": "Latency",
       "collapsed": false,
       "id": 11,
@@ -1064,7 +1622,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 23
+        "y": 33
       },
       "panels": []
     },
@@ -1150,7 +1708,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 24
+        "y": 34
       },
       "id": 12,
       "datasource": {
@@ -1240,7 +1798,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 24
+        "y": 34
       },
       "id": 13,
       "datasource": {
@@ -1257,7 +1815,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 32
+        "y": 42
       },
       "panels": []
     },
@@ -1345,7 +1903,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 33
+        "y": 43
       },
       "id": 15,
       "datasource": {
@@ -1406,7 +1964,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 33
+        "y": 43
       },
       "id": 16,
       "datasource": {
@@ -1423,7 +1981,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 41
+        "y": 51
       },
       "panels": []
     },
@@ -1479,7 +2037,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 42
+        "y": 52
       },
       "id": 18,
       "datasource": {
@@ -1539,7 +2097,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 42
+        "y": 52
       },
       "id": 19,
       "datasource": {
@@ -1599,7 +2157,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 42
+        "y": 52
       },
       "id": 20,
       "datasource": {
@@ -1616,7 +2174,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 50
+        "y": 60
       },
       "panels": []
     },
@@ -1672,7 +2230,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 51
+        "y": 61
       },
       "id": 22,
       "datasource": {
@@ -1732,7 +2290,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 51
+        "y": 61
       },
       "id": 23,
       "datasource": {
@@ -1792,7 +2350,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 51
+        "y": 61
       },
       "id": 24,
       "datasource": {
@@ -1809,7 +2367,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 59
+        "y": 69
       },
       "panels": []
     },
@@ -1866,7 +2424,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 60
+        "y": 70
       },
       "id": 26,
       "datasource": {
@@ -1936,7 +2494,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 60
+        "y": 70
       },
       "id": 27,
       "datasource": {
@@ -1996,7 +2554,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 60
+        "y": 70
       },
       "id": 28,
       "datasource": {
@@ -2057,7 +2615,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 68
+        "y": 78
       },
       "id": 29,
       "datasource": {
