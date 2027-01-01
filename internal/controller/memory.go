@@ -10,17 +10,24 @@ import (
 
 // CacheOptions keeps only the operator's own objects in memory. By default the
 // manager would hold every pod and Secret of the cluster, and
-// its memory would grow with the cluster.
-func CacheOptions() (cache.Options, error) {
+// its memory would grow with the cluster. Without namespaces it watches all.
+func CacheOptions(namespaces ...string) (cache.Options, error) {
 	own, err := labels.NewRequirement(LabelScaleSet, selection.Exists, nil)
 	if err != nil {
 		return cache.Options{}, err
 	}
 	byLabel := cache.ByObject{Label: labels.NewSelector().Add(*own)}
-	return cache.Options{ByObject: map[client.Object]cache.ByObject{
+	options := cache.Options{ByObject: map[client.Object]cache.ByObject{
 		&corev1.Pod{}:    byLabel,
 		&corev1.Secret{}: byLabel,
-	}}, nil
+	}}
+	if len(namespaces) > 0 {
+		options.DefaultNamespaces = map[string]cache.Config{}
+		for _, ns := range namespaces {
+			options.DefaultNamespaces[ns] = cache.Config{}
+		}
+	}
+	return options, nil
 }
 
 // ClientOptions reads Secrets and ConfigMaps from the API server: the token

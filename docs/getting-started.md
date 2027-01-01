@@ -31,6 +31,18 @@ While the only replica restarts or its node is down, new jobs wait. Running jobs
 
 If you scrape the metrics without the ServiceMonitor, see [Scraping](metrics.md#scraping) first.
 
+### Only some namespaces
+
+By default the operator serves the whole cluster and may read and write Secrets and pods in all of it. To give it rights only where your scale sets are, create those namespaces first (and skip `kubectl create namespace` below) and add them to the install command:
+
+```bash
+  --set 'watchNamespaces={ci,team-a}'
+```
+
+The operator ignores scale sets anywhere else. What stays cluster-wide: the CRDs, and with `metrics.enable` the right to check who asks for the metrics.
+
+Delete the scale sets concerned first, and wait until `kubectl get ephemeralrunners.actions.quotesystemx.github.io -n <namespace>` is empty, in three cases: before you take a namespace off the list, before you delete a namespace, and before you set the list on an operator that served the whole cluster. Without its rights the operator can't clean up: the runners stay in Forgejo, and a namespace being deleted can hang. Delete a namespace only after it is off the list: with a listed one missing, the operator stops working at its next start.
+
 ## Create a Forgejo token
 
 The operator registers and deletes runners through the Forgejo API. Forgejo only lets the **owner** of a scope manage its runners: collaborators get `403 user should be the owner of the repo`, even with admin rights. Create the access token (**Settings → Applications → Access tokens**) as that owner:

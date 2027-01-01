@@ -18,6 +18,14 @@ import (
 var _ = Describe("Manager cache", func() {
 	const namespace = "memory-test"
 
+	It("leaves other namespaces alone when it is given some", func() {
+		options, err := CacheOptions("ci", "team")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(options.DefaultNamespaces).To(HaveLen(2))
+		Expect(options.DefaultNamespaces).To(HaveKey("ci"))
+		Expect(options.DefaultNamespaces).To(HaveKey("team"))
+	})
+
 	It("holds only the operator's objects and still reads the user's Secrets and ConfigMaps", func() {
 		cacheOptions, err := CacheOptions()
 		Expect(err).NotTo(HaveOccurred())
