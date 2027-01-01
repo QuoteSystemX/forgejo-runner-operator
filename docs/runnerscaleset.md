@@ -173,7 +173,7 @@ The condition `JobRerun` and the events of the [EphemeralRunner](ephemeralrunner
 | `slotSharing.runnerSize` | `1` | How much room a runner of this set takes, compared to those of the other sets |
 | `pollInterval` | `3s` | How often Forgejo is asked for waiting jobs |
 | `priorities` | | Which waiting jobs start first. See [Priorities](#priorities). |
-| `runnerImage` | `code.forgejo.org/forgejo/runner:13.3.0` | forgejo-runner image (12.8 or newer). Idle runners need a `sh` in it |
+| `runnerImage` | `code.forgejo.org/forgejo/runner:13.3.0` | forgejo-runner image (12.8 or newer). Idle runners need a `sh` in it, or in `jobImage` in `Host` mode |
 | `jobImage` | `ghcr.io/actions/actions-runner:2.339.1` | Image that steps run in, `Host` mode only. See [Container modes](container-modes.md#host). |
 | `imagePullSecretRef.name` | | Secret with the login for private images. See [Private images](container-modes.md#private-images). |
 | `containerMode` | `DinD` | `DinD` or `Host`. See [Container modes](container-modes.md). |
