@@ -51,9 +51,14 @@ type EphemeralRunnerSpec struct {
 	// +optional
 	JobHandle string `json:"jobHandle,omitempty"`
 
-	// JobID is the Forgejo job the handle belongs to, for display.
+	// JobID is the Forgejo job the handle belongs to.
 	// +optional
 	JobID int64 `json:"jobId,omitempty"`
+
+	// JobRepository is the repository of that job, as "owner/name". Empty when
+	// Forgejo doesn't tell it.
+	// +optional
+	JobRepository string `json:"jobRepository,omitempty"`
 
 	// TemplateHash is the hash of the scale set's runner settings this
 	// runner was built from. Idle runners with a stale hash get replaced.

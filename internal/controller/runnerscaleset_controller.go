@@ -191,8 +191,7 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	}
 
 	for _, j := range plan.BindJobs {
-		if err := r.createRunner(ctx, &rss, boundRunnerName(rss.Name, j.Handle), hash, j.Handle, j.ID,
-			times[j.Handle].firstSeen); err != nil {
+		if err := r.createRunner(ctx, &rss, boundRunnerName(rss.Name, j.Handle), hash, j, times[j.Handle]); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
@@ -200,7 +199,7 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		r.jobs.markTurn(req.NamespacedName, now)
 	}
 	for _, name := range idleRunnerNames(rss.Name, runners, plan.NewIdle) {
-		if err := r.createRunner(ctx, &rss, name, hash, "", 0, time.Time{}); err != nil {
+		if err := r.createRunner(ctx, &rss, name, hash, forgejo.Job{}, jobTimes{}); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
@@ -345,10 +344,10 @@ func (r *RunnerScaleSetReconciler) lostItsJob(
 // createRunner creates an EphemeralRunner with a deterministic name, so a
 // reconcile working from a stale cache can't create a second runner for the
 // same job or idle slot: the second create fails with AlreadyExists.
-// firstSeen, when set, is when the job was first seen waiting.
+// An idle runner gets no job.
 func (r *RunnerScaleSetReconciler) createRunner(
-	ctx context.Context, rss *actionsv1alpha1.RunnerScaleSet, name, hash, handle string, jobID int64,
-	firstSeen time.Time,
+	ctx context.Context, rss *actionsv1alpha1.RunnerScaleSet, name, hash string, job forgejo.Job,
+	times jobTimes,
 ) error {
 	er := &actionsv1alpha1.EphemeralRunner{
 		ObjectMeta: metav1.ObjectMeta{
@@ -362,20 +361,24 @@ func (r *RunnerScaleSetReconciler) createRunner(
 		Spec: actionsv1alpha1.EphemeralRunnerSpec{
 			RunnerTemplate: *rss.Spec.RunnerTemplate.DeepCopy(),
 			ScaleSetName:   rss.Name,
-			JobHandle:      handle,
-			JobID:          jobID,
+			JobHandle:      job.Handle,
+			JobID:          job.ID,
+			JobRepository:  times.repository,
 			TemplateHash:   hash,
 			Cache:          runnerCacheRef(r.CacheServerURL, &rss.Spec.RunnerTemplate),
 		},
 	}
-	if !firstSeen.IsZero() {
-		er.Annotations = map[string]string{AnnotationJobFirstSeen: firstSeen.UTC().Format(time.RFC3339)}
+	if !times.firstSeen.IsZero() {
+		er.Annotations = map[string]string{AnnotationJobFirstSeen: times.firstSeen.UTC().Format(time.RFC3339)}
 	}
 	if err := controllerutil.SetControllerReference(rss, er, r.Scheme); err != nil {
 		return err
 	}
 	if err := r.Create(ctx, er); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("creating EphemeralRunner: %w", err)
+	}
+	if job.Handle != "" {
+		expectJobResult(rss.Namespace, rss.Name, times.repository)
 	}
 	return nil
 }

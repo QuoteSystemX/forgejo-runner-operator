@@ -25,6 +25,9 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	dto "github.com/prometheus/client_model/go"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -35,6 +38,7 @@ import (
 
 	actionsv1alpha1 "github.com/duchaineo1/forgejo-runner-operator/api/v1alpha1"
 	"github.com/duchaineo1/forgejo-runner-operator/internal/cacheserver"
+	"github.com/duchaineo1/forgejo-runner-operator/internal/forgejo"
 )
 
 var ephemeralRunnerResource = actionsv1alpha1.GroupVersion.WithResource("ephemeralrunners").GroupResource()
@@ -310,6 +314,51 @@ var _ = Describe("EphemeralRunner controller", func() {
 		_, err = reconcileRunner(er)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(get(er).Status.Reason).To(Equal("PodDeleted"))
+	})
+
+	It("counts how the runner's job ended and how long it ran", func() {
+		er := newRunner("linux-result", "handle-r")
+		er.Spec.JobRepository = "acme/web"
+		Expect(k8sClient.Create(ctx, er)).To(Succeed())
+		_, err := reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		setPodPhase(er, corev1.PodRunning, 0)
+		fake.setRunnerStatus(1, "active")
+		_, err = reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+
+		started := time.Now().Add(-time.Minute)
+		stopped := started.Add(30 * time.Second)
+		fake.setOneJob(forgejo.Job{
+			ID: 42, Handle: "handle-r", Status: forgejo.JobStatusFailure,
+			Steps: []forgejo.JobStep{{Started: &started, Stopped: &stopped}},
+		})
+		setPodPhase(er, corev1.PodSucceeded, 0)
+		_, err = reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(testutil.ToFloat64(jobsCompleted.WithLabelValues(namespace, "linux", "acme/web", "failure"))).To(BeEquivalentTo(1))
+		Expect(fake.readsOfRuns()).To(HaveLen(1))
+		var m dto.Metric
+		Expect(jobDuration.WithLabelValues(namespace, "linux", "acme/web").(prometheus.Metric).Write(&m)).To(Succeed())
+		Expect(m.GetHistogram().GetSampleSum()).To(BeNumerically("~", 30, 0.01))
+	})
+
+	It("doesn't take the result of another attempt for the runner's", func() {
+		er := newRunner("linux-attempt", "handle-a1")
+		er.Spec.JobRepository = "acme/web"
+		Expect(k8sClient.Create(ctx, er)).To(Succeed())
+		_, err := reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		fake.setOneJob(forgejo.Job{ID: 42, Handle: "handle-a2", Status: forgejo.JobStatusSuccess})
+		unknown := jobsCompleted.WithLabelValues(namespace, "linux", "acme/web", jobResultUnknown)
+		before := testutil.ToFloat64(unknown)
+		setPodPhase(er, corev1.PodSucceeded, 0)
+		_, err = reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(testutil.ToFloat64(unknown)).To(Equal(before + 1))
 	})
 
 	It("keeps a runner whose pod the cache doesn't have yet", func() {

@@ -26,6 +26,8 @@ type fakeForgejo struct {
 	runs       map[int64]fakeRun
 	forbidRuns bool
 	runReads   []string
+	// oneJob is the only job that can be asked for by its ID.
+	oneJob forgejo.Job
 	// failRegister makes registration answer 500.
 	failRegister bool
 	// forbid makes every request answer 403, like a token that doesn't own the scope.
@@ -129,11 +131,16 @@ func (f *fakeForgejo) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// serveRun answers <owner>/<name>/actions/runs/<id>, and /jobs below it.
+// serveRun answers <owner>/<name>/actions/runs/<id>, /jobs below it, and
+// <owner>/<name>/actions/jobs/<id>.
 func (f *fakeForgejo) serveRun(w http.ResponseWriter, r *http.Request, path string) {
 	f.runReads = append(f.runReads, path)
 	if f.forbidRuns {
 		http.Error(w, `{"message":"token does not have at least one of required scope(s)"}`, http.StatusForbidden)
+		return
+	}
+	if f.oneJob.ID != 0 && path == fmt.Sprintf("acme/web/actions/jobs/%d", f.oneJob.ID) {
+		writeJSON(w, http.StatusOK, f.oneJob)
 		return
 	}
 	_, idAndRest, _ := strings.Cut(path, "/actions/runs/")
@@ -163,6 +170,12 @@ func (f *fakeForgejo) setRuns(forbid bool, runs map[int64]fakeRun) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.runs, f.forbidRuns = runs, forbid
+}
+
+func (f *fakeForgejo) setOneJob(job forgejo.Job) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.oneJob = job
 }
 
 // serveDeclare is the runner API: the runner's own credentials, no API token.

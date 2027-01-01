@@ -231,6 +231,11 @@ func TestRunRequests(t *testing.T) {
 			_, _ = w.Write([]byte(`{"workflow_id":"ci.yml","event":"push","trigger_event":"schedule","prettyref":"main"}`))
 		case "/api/v1/repos/acme/web/actions/runs/7/jobs":
 			_, _ = w.Write([]byte(`[{"id":1,"status":"blocked","needs":["build"]}]`))
+		case "/api/v1/repos/acme/web/actions/jobs/1":
+			_, _ = w.Write([]byte(`{"id":1,"status":"success","handle":"h","steps":[
+				{"number":0,"started":"2026-12-31T10:00:00Z","stopped":"2026-12-31T10:00:05Z"},
+				{"number":1,"started":null,"stopped":null},
+				{"number":2,"started":"2026-12-31T11:00:05+01:00","stopped":"2026-12-31T10:01:30Z"}]}`))
 		default:
 			http.Error(w, "{}", http.StatusForbidden)
 		}
@@ -247,6 +252,13 @@ func TestRunRequests(t *testing.T) {
 	jobs, err := c.ListRunJobs(t.Context(), "acme/web", 7)
 	if err != nil || len(jobs) != 1 || jobs[0].Status != JobStatusBlocked || jobs[0].Needs[0] != "build" {
 		t.Errorf("ListRunJobs() = %+v, %v", jobs, err)
+	}
+	job, err := c.GetJob(t.Context(), "acme/web", 1)
+	if err != nil || job.Status != JobStatusSuccess || job.Duration() != 90*time.Second {
+		t.Errorf("GetJob() = %+v, %v, want a success of 90 s", job, err)
+	}
+	if d := jobs[0].Duration(); d != 0 {
+		t.Errorf("Duration() without steps = %s", d)
 	}
 	if _, err := c.GetRun(t.Context(), "acme/other", 7); !IsForbidden(err) {
 		t.Errorf("GetRun() without access = %v, want a 403", err)

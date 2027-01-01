@@ -47,6 +47,17 @@ const (
 // first saw its job waiting, so queue time can be measured when the job starts.
 const AnnotationJobFirstSeen = "actions.quotesystemx.github.io/job-first-seen"
 
+// Results of a job besides its final status in Forgejo.
+const (
+	jobResultLost    = "lost"
+	jobResultUnknown = "unknown"
+)
+
+// jobResults are all values of the result label.
+var jobResults = []string{
+	forgejo.JobStatusSuccess, forgejo.JobStatusFailure, forgejo.JobStatusCancelled, jobResultLost, jobResultUnknown,
+}
+
 var (
 	scaleSetLabels = []string{metricLabelNamespace, metricLabelScaleSet}
 
@@ -93,6 +104,17 @@ var (
 		Buckets: []float64{1, 2, 3, 5, 7.5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600, 1200, 1800, 3600},
 	}, scaleSetLabels)
 
+	jobsCompleted = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: metricsNamespace, Name: "jobs_completed_total",
+		Help: "Jobs that ended, by repository and result: success, failure, cancelled, " +
+			"lost (the runner failed in the middle of it) or unknown (Forgejo didn't tell).",
+	}, append(scaleSetLabels, "repository", "result"))
+	jobDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Namespace: metricsNamespace, Name: "job_duration_seconds",
+		Help:    "How long jobs that succeeded or failed ran, by repository.",
+		Buckets: []float64{5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 14400},
+	}, append(scaleSetLabels, "repository"))
+
 	forgejoRequests = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: metricsNamespace, Subsystem: "forgejo", Name: "requests_total",
 		Help: "Forgejo API calls, by operation and HTTP status code (\"error\" when no answer came).",
@@ -108,14 +130,14 @@ var (
 		DeletePartialMatch(prometheus.Labels) int
 	}{
 		scaleSetWaitingJobs, scaleSetQueuedJobs, scaleSetRunners, scaleSetMinRunners, scaleSetMaxRunners,
-		scaleSetReady, runnersCompleted, runnerStartup, jobQueue,
+		scaleSetReady, runnersCompleted, runnerStartup, jobQueue, jobsCompleted, jobDuration,
 	}
 )
 
 func init() {
 	ctrlmetrics.Registry.MustRegister(
 		scaleSetWaitingJobs, scaleSetQueuedJobs, scaleSetRunners, scaleSetMinRunners, scaleSetMaxRunners, scaleSetReady,
-		runnersCompleted, runnerStartup, jobQueue,
+		runnersCompleted, runnerStartup, jobQueue, jobsCompleted, jobDuration,
 		forgejoRequests, forgejoRequestDuration,
 	)
 }
@@ -192,6 +214,28 @@ func recordJobStarted(er *actionsv1alpha1.EphemeralRunner, now time.Time) {
 		}
 	}
 	jobQueue.WithLabelValues(ns, name).Observe(now.Sub(firstSeen).Seconds())
+}
+
+// expectJobResult creates the series a job will be counted in. Prometheus
+// doesn't count a series' first value as an increase, so they have to be there
+// before the job ends.
+func expectJobResult(namespace, scaleSet, repository string) {
+	for _, result := range jobResults {
+		jobsCompleted.WithLabelValues(namespace, scaleSet, repository, result)
+	}
+	jobDuration.WithLabelValues(namespace, scaleSet, repository)
+}
+
+// recordJobResult counts the job of a finished runner. job is nil if unknown.
+func recordJobResult(er *actionsv1alpha1.EphemeralRunner, result string, job *forgejo.Job) {
+	ns, name, repository := er.Namespace, er.Spec.ScaleSetName, er.Spec.JobRepository
+	jobsCompleted.WithLabelValues(ns, name, repository, result).Inc()
+	if result != forgejo.JobStatusSuccess && result != forgejo.JobStatusFailure {
+		return
+	}
+	if d := job.Duration(); d > 0 {
+		jobDuration.WithLabelValues(ns, name, repository).Observe(d.Seconds())
+	}
 }
 
 // jobTimes is what a scale set remembers about a job.

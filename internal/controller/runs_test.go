@@ -8,6 +8,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -103,6 +104,13 @@ var _ = Describe("Queue and priorities", func() {
 		Expect(status.Queue[0].Repository).To(Equal("acme/web"))
 		Expect(meta.IsStatusConditionTrue(status.Conditions, ConditionRunDetails)).To(BeTrue())
 		Expect(fake.readsOfRuns()).To(HaveLen(4))
+
+		By("telling the runner the job's repository, and starting its counters at 0")
+		var runners actionsv1alpha1.EphemeralRunnerList
+		Expect(k8sClient.List(ctx, &runners, client.InNamespace(namespace))).To(Succeed())
+		Expect(runners.Items).To(HaveLen(1))
+		Expect(runners.Items[0].Spec.JobRepository).To(Equal("acme/web"))
+		Expect(jobsCompleted.DeletePartialMatch(prometheus.Labels{"namespace": namespace})).To(Equal(len(jobResults)))
 
 		By("reading each run once")
 		poll(rss)

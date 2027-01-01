@@ -26,7 +26,8 @@ const (
 	// runsPerPoll limits how many runs are read in one poll. The rest follow
 	// in the next ones.
 	runsPerPoll = 10
-	// runReadTimeout limits how long reading runs may delay the scaling.
+	// runReadTimeout limits how long reading runs may delay the scaling, and
+	// reading a job the end of its runner.
 	runReadTimeout = 5 * time.Second
 	// runReadPause is how long a run is left alone after a failure.
 	runReadPause = time.Minute

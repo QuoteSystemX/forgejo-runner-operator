@@ -542,6 +542,7 @@ func (r *EphemeralRunnerReconciler) setPhase(
 	ctx context.Context, er *actionsv1alpha1.EphemeralRunner, phase actionsv1alpha1.EphemeralRunnerPhase,
 	reason, message string,
 ) error {
+	wasRunning := er.Status.Phase == actionsv1alpha1.EphemeralRunnerRunning
 	er.Status.Phase = phase
 	er.Status.Reason = reason
 	er.Status.Message = message
@@ -553,6 +554,7 @@ func (r *EphemeralRunnerReconciler) setPhase(
 		recordJobStarted(er, time.Now())
 	case actionsv1alpha1.EphemeralRunnerSucceeded, actionsv1alpha1.EphemeralRunnerFailed:
 		recordRunnerFinished(er)
+		r.recordJobFinished(ctx, er, wasRunning)
 	}
 	eventType := corev1.EventTypeNormal
 	if phase == actionsv1alpha1.EphemeralRunnerFailed {
@@ -614,4 +616,61 @@ func (r *EphemeralRunnerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Named("ephemeralrunner").
 		WithOptions(concurrently).
 		Complete(r)
+}
+
+// recordJobFinished counts the job of a runner that is done. The runner doesn't
+// know how its job ended, so Forgejo is asked, once.
+func (r *EphemeralRunnerReconciler) recordJobFinished(
+	ctx context.Context, er *actionsv1alpha1.EphemeralRunner, wasRunning bool,
+) {
+	failed := er.Status.Phase == actionsv1alpha1.EphemeralRunnerFailed
+	if er.Spec.JobHandle == "" || failed && !wasRunning {
+		return // it never had a job
+	}
+	job, err := r.readJob(ctx, er)
+	if err != nil {
+		logf.FromContext(ctx).V(1).Info("the job's result is unknown", "jobId", er.Spec.JobID, "cause", err.Error())
+	}
+	if result := jobResult(job, failed, wasRunning); result != "" {
+		recordJobResult(er, result, job)
+	}
+}
+
+// readJob returns the runner's job, or nil if it is on another attempt already.
+func (r *EphemeralRunnerReconciler) readJob(
+	ctx context.Context, er *actionsv1alpha1.EphemeralRunner,
+) (*forgejo.Job, error) {
+	if er.Spec.JobRepository == "" {
+		return nil, errors.New("this Forgejo doesn't tell the job's repository")
+	}
+	fc, err := r.forgejoClient(ctx, er)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, runReadTimeout)
+	defer cancel()
+	job, err := fc.GetJob(ctx, er.Spec.JobRepository, er.Spec.JobID)
+	if err != nil || job.Handle != er.Spec.JobHandle {
+		return nil, err
+	}
+	return job, nil
+}
+
+// jobResult returns how the job of a finished runner ended, or "" if the runner
+// never had it. job is nil if Forgejo didn't tell.
+func jobResult(job *forgejo.Job, failed, wasRunning bool) string {
+	switch {
+	case job == nil:
+		return jobResultUnknown
+	case !wasRunning && (job.Status == forgejo.JobStatusWaiting || job.Status == forgejo.JobStatusBlocked):
+		return ""
+	case job.Status == forgejo.JobStatusSuccess, job.Status == forgejo.JobStatusCancelled:
+		return job.Status
+	case failed:
+		// A runner whose pod is being stopped still reports a failure.
+		return jobResultLost
+	case job.Status == forgejo.JobStatusFailure:
+		return job.Status
+	}
+	return jobResultUnknown
 }

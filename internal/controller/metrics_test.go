@@ -144,6 +144,33 @@ func TestRecordRunnerFinished(t *testing.T) {
 	}
 }
 
+func TestJobResult(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		status             string // of the job, "" if it can't be read
+		failed, wasRunning bool
+		want               string
+	}{
+		{"passed", "success", false, true, "success"},
+		{"over before the runner was seen busy", "failure", false, false, "failure"},
+		{"cancelled", "cancelled", false, true, "cancelled"},
+		{"result can't be read", "", false, true, jobResultUnknown},
+		{"runner died in the job", "running", true, true, jobResultLost},
+		{"runner was stopped in the job", "failure", true, true, jobResultLost},
+		{"runner died after the job", "success", true, true, "success"},
+		{"held job whose runner was removed", "blocked", false, false, ""},
+		{"waiting job whose runner was removed", "waiting", false, false, ""},
+	} {
+		var job *forgejo.Job
+		if tc.status != "" {
+			job = &forgejo.Job{Status: tc.status}
+		}
+		if got := jobResult(job, tc.failed, tc.wasRunning); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestObserveForgejoRequest(t *testing.T) {
 	before := testutil.ToFloat64(forgejoRequests.WithLabelValues("metrics_test_op", "error"))
 	observeForgejoRequest("metrics_test_op", 0, time.Second)
