@@ -71,6 +71,9 @@ const (
 
 	defaultPodStartTimeout = 10 * time.Minute
 
+	// conflictRetryDelay is how long the cache gets to catch up.
+	conflictRetryDelay = time.Second
+
 	// While a runner created for a job has not been seen busy yet, or an idle
 	// one online, its status is refreshed this often, for up to
 	// jobPickupWindow after its creation: the moment it starts the job is what
@@ -104,6 +107,28 @@ type EphemeralRunnerReconciler struct {
 
 // Reconcile drives an EphemeralRunner through register → pod → job → done.
 func (r *EphemeralRunnerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	result, err := r.reconcile(ctx, req)
+	switch {
+	case !aboutRunner(err):
+	case apierrors.IsConflict(err):
+		// The cache was behind. Nothing is wrong, so no error in the log.
+		return ctrl.Result{RequeueAfter: conflictRetryDelay}, nil
+	case apierrors.IsNotFound(err):
+		// Deleted in the meantime.
+		return ctrl.Result{}, nil
+	}
+	return result, err
+}
+
+// aboutRunner reports whether err is the API server's answer about an
+// EphemeralRunner, not about a pod, Secret or ConfigMap of it.
+func aboutRunner(err error) bool {
+	var status apierrors.APIStatus
+	return errors.As(err, &status) && status.Status().Details != nil &&
+		status.Status().Details.Kind == "ephemeralrunners"
+}
+
+func (r *EphemeralRunnerReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
 	var er actionsv1alpha1.EphemeralRunner

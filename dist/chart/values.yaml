@@ -63,6 +63,10 @@ controllerManager:
   # pod:
   #   labels: {}
 
+# [NAMESPACES]: The namespaces scale sets may be in, all when empty. With a list
+# the operator has no rights in others. They have to exist.
+watchNamespaces: []
+
 # [CACHE]: One actions/cache server for all runners. It runs next to the
 # operator and keeps everything in an S3 bucket. See docs/cache.md.
 cache:

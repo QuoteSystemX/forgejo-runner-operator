@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -29,11 +30,14 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	actionsv1alpha1 "github.com/duchaineo1/forgejo-runner-operator/api/v1alpha1"
 	"github.com/duchaineo1/forgejo-runner-operator/internal/cacheserver"
 )
+
+var ephemeralRunnerResource = actionsv1alpha1.GroupVersion.WithResource("ephemeralrunners").GroupResource()
 
 var _ = Describe("EphemeralRunner controller", func() {
 	var (
@@ -264,6 +268,36 @@ var _ = Describe("EphemeralRunner controller", func() {
 		got := get(er)
 		Expect(got.Status.Phase).To(Equal(actionsv1alpha1.EphemeralRunnerFailed))
 		Expect(got.Status.Message).To(ContainSubstring("code 3"))
+	})
+
+	DescribeTable("doesn't report a write that lost a race as an error",
+		func(lost func(name string) error, wantRetry bool) {
+			er := newRunner("linux-race1", "handle-race")
+			Expect(k8sClient.Create(ctx, er)).To(Succeed())
+			watcher, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			reconciler.Client = interceptor.NewClient(watcher, interceptor.Funcs{
+				Update: func(context.Context, client.WithWatch, client.Object, ...client.UpdateOption) error {
+					return lost(er.Name)
+				},
+			})
+			result, err := reconcileRunner(er)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(!result.IsZero()).To(Equal(wantRetry))
+		},
+		Entry("the cache was behind", func(name string) error {
+			return apierrors.NewConflict(ephemeralRunnerResource, name, errors.New("modified"))
+		}, true),
+		Entry("the runner is deleted", func(name string) error {
+			return apierrors.NewNotFound(ephemeralRunnerResource, name)
+		}, false),
+	)
+
+	It("still reports the same answers about another object", func() {
+		secret := apierrors.NewNotFound(corev1.Resource("secrets"), "forgejo-token")
+		Expect(aboutRunner(fmt.Errorf("token: %w", secret))).To(BeFalse())
+		quota := apierrors.NewConflict(corev1.Resource("resourcequotas"), "quota", errors.New("modified"))
+		Expect(aboutRunner(quota)).To(BeFalse())
 	})
 
 	It("marks the runner Failed when its pod disappears", func() {

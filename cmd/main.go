@@ -20,7 +20,9 @@ import (
 	"context"
 	"crypto/tls"
 	"flag"
+	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
@@ -57,6 +59,15 @@ func init() {
 	// +kubebuilder:scaffold:scheme
 }
 
+// parseNamespaces splits a list. An empty name would stand for all namespaces.
+func parseNamespaces(s string) ([]string, error) {
+	namespaces := strings.Split(s, ",")
+	if slices.Contains(namespaces, "") {
+		return nil, fmt.Errorf("empty namespace in %q", s)
+	}
+	return namespaces, nil
+}
+
 // nolint:gocyclo
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "cache-server" {
@@ -75,6 +86,7 @@ func main() {
 	var secureMetrics bool
 	var enableHTTP2 bool
 	var cacheServerURL, cacheKeySecret string
+	var watchNamespaces []string
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -97,6 +109,11 @@ func main() {
 		"The URL of the actions/cache server all runners use. Leave empty for none.")
 	flag.StringVar(&cacheKeySecret, "cache-key-secret", "",
 		"The <namespace>/<name> of the Secret with the cache server's key. It is created when missing.")
+	flag.Func("watch-namespaces", "The namespaces to run scale sets in, separated by commas. All when not set.",
+		func(s string) (err error) {
+			watchNamespaces, err = parseNamespaces(s)
+			return err
+		})
 	opts := zap.Options{
 		Development: true,
 	}
@@ -172,7 +189,7 @@ func main() {
 		metricsServerOptions.KeyName = metricsCertKey
 	}
 
-	cacheOptions, err := controller.CacheOptions()
+	cacheOptions, err := controller.CacheOptions(watchNamespaces...)
 	if err != nil {
 		setupLog.Error(err, "unable to set up the cache")
 		os.Exit(1)

@@ -50,6 +50,9 @@ spec:
             {{- if and .Values.certmanager.enable .Values.metrics.enable }}
             - --metrics-cert-path=/tmp/k8s-metrics-server/metrics-certs
             {{- end }}
+            {{- with .Values.watchNamespaces }}
+            - --watch-namespaces={{ join "," . }}
+            {{- end }}
             {{- if .Values.cache.enable }}
             - --cache-server-url=http://forgejo-runner-operator-cache.{{ .Release.Namespace }}.svc:4000
             - --cache-key-secret={{ .Release.Namespace }}/forgejo-runner-operator-cache-key
