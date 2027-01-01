@@ -240,24 +240,45 @@ var _ = Describe("EphemeralRunner controller", func() {
 		Expect(get(er).Status.Phase).To(Equal(actionsv1alpha1.EphemeralRunnerSucceeded))
 	})
 
-	It("records since when a runner has been online without a job", func() {
-		bound, idle := newRunner("linux-wait1", "handle-w"), newRunner("linux-idle-9", "")
-		for i, er := range []*actionsv1alpha1.EphemeralRunner{bound, idle} {
-			Expect(k8sClient.Create(ctx, er)).To(Succeed())
+	It("records since when a runner has been online without its job", func() {
+		er := newRunner("linux-wait1", "handle-w")
+		Expect(k8sClient.Create(ctx, er)).To(Succeed())
+		for range 2 {
 			_, err := reconcileRunner(er)
 			Expect(err).NotTo(HaveOccurred())
-			_, err = reconcileRunner(er)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(meta.FindStatusCondition(get(er).Status.Conditions, ConditionWaitingForJob)).To(BeNil(), "still offline")
-			Expect(statusInterval(get(er), time.Now())).To(Equal(jobPickupInterval))
-
-			fake.setRunnerStatus(int64(i+1), "idle")
-			_, err = reconcileRunner(er)
-			Expect(err).NotTo(HaveOccurred())
 		}
-		Expect(online(get(bound))).To(BeTrue())
-		Expect(online(get(idle))).To(BeTrue())
-		Expect(statusInterval(get(idle), time.Now())).To(Equal(runnerStatusInterval))
+		Expect(meta.FindStatusCondition(get(er).Status.Conditions, ConditionWaitingForJob)).To(BeNil(), "still offline")
+
+		fake.setRunnerStatus(1, "idle")
+		_, err := reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(heldBack(get(er), time.Now().Add(heldAfter))).To(BeTrue())
+	})
+
+	It("tells an idle runner's pod which job it got", func() {
+		er := newRunner("linux-idle-9", "")
+		Expect(k8sClient.Create(ctx, er)).To(Succeed())
+		_, err := reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		pod := &corev1.Pod{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(er), pod)).To(Succeed())
+		pod.Status.Phase = corev1.PodRunning
+		pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
+			Name: RunnerContainerName, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+		}}
+		Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+		_, err = reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ready(get(er))).To(BeTrue())
+
+		er = get(er)
+		er.Spec.JobHandle = "handle-9"
+		Expect(k8sClient.Update(ctx, er)).To(Succeed())
+		_, err = reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(er), pod)).To(Succeed())
+		Expect(pod.Annotations).To(HaveKeyWithValue(AnnotationJobHandle, "handle-9"))
+		Expect(meta.FindStatusCondition(get(er).Status.Conditions, ConditionWaitingForJob)).To(BeNil(), "counts anew")
 	})
 
 	It("marks the runner Failed when the runner exits non-zero", func() {

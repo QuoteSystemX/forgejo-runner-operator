@@ -1928,7 +1928,7 @@
     {
       "type": "timeseries",
       "title": "Jobs started",
-      "description": "Jobs started by a runner the scale set created for them. Jobs taken by minRunners idle runners are not counted.",
+      "description": "Jobs whose runner was seen starting them.",
       "fieldConfig": {
         "defaults": {
           "unit": "none",

@@ -50,10 +50,12 @@ const (
 	// registers, so orphans can be found and swept.
 	ManagedByPrefix = "managed-by=forgejo-runner-operator/"
 
-	// ConditionWaitingForJob is True once Forgejo reports a runner online but
-	// without a job. If it was created for one, the transition time tells how
-	// long Forgejo has been holding that job back.
+	// ConditionWaitingForJob is True while an idle runner is ready to be given a
+	// job (reasonIdle), and once Forgejo reports a runner that has been given one
+	// online without it. The transition time then tells how long Forgejo has been
+	// holding that job back.
 	ConditionWaitingForJob = "WaitingForJob"
+	reasonIdle             = "Idle"
 
 	// ConditionPodStarted is False with the reason while something keeps the
 	// pod from starting.
@@ -74,11 +76,10 @@ const (
 	// conflictRetryDelay is how long the cache gets to catch up.
 	conflictRetryDelay = time.Second
 
-	// While a runner created for a job has not been seen busy yet, or an idle
-	// one online, its status is refreshed this often, for up to
-	// jobPickupWindow after its creation: the moment it starts the job is what
-	// the startup and queue time metrics measure, and new jobs are left to idle
-	// runners that are online. The pod is usually up within seconds.
+	// While a runner has not been seen busy with its job yet, its status is
+	// refreshed this often, for up to jobPickupWindow after it got the job: the
+	// moment it starts the job is what the startup and queue time metrics
+	// measure. The pod is usually up within seconds.
 	jobPickupInterval = 2 * time.Second
 	jobPickupWindow   = 2 * time.Minute
 )
@@ -100,7 +101,7 @@ type EphemeralRunnerReconciler struct {
 // +kubebuilder:rbac:groups=actions.quotesystemx.github.io,resources=ephemeralrunners,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=actions.quotesystemx.github.io,resources=ephemeralrunners/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=actions.quotesystemx.github.io,resources=ephemeralrunners/finalizers,verbs=update
-// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;delete
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;patch;delete
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
@@ -201,6 +202,9 @@ func (r *EphemeralRunnerReconciler) reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, nil
 	}
 
+	if err := r.passJob(ctx, &er, &pod); err != nil {
+		return ctrl.Result{}, err
+	}
 	if gaveUp, err := r.checkPodStart(ctx, &er, &pod); err != nil || gaveUp {
 		return ctrl.Result{}, err
 	}
@@ -227,17 +231,49 @@ func (r *EphemeralRunnerReconciler) reconcile(ctx context.Context, req ctrl.Requ
 			return ctrl.Result{}, err
 		}
 	case runner.Status == "idle" && er.Status.Phase != actionsv1alpha1.EphemeralRunnerRunning:
-		base := client.MergeFrom(er.DeepCopy())
-		if meta.SetStatusCondition(&er.Status.Conditions, metav1.Condition{
-			Type: ConditionWaitingForJob, Status: metav1.ConditionTrue, Reason: "Online",
-			Message: "the runner is online and asks for a job", ObservedGeneration: er.Generation,
-		}) {
-			if err := r.Status().Patch(ctx, &er, base); err != nil {
-				return ctrl.Result{}, client.IgnoreNotFound(err)
-			}
+		if err := r.setWaiting(ctx, &er, "Online", "the runner is online and asks for its job"); err != nil {
+			return ctrl.Result{}, err
 		}
 	}
 	return ctrl.Result{RequeueAfter: statusInterval(&er, time.Now())}, nil
+}
+
+// passJob tells the pod of a runner that was started without a job which one to
+// run, once it has been given one. Until then it records whether the pod is ready.
+func (r *EphemeralRunnerReconciler) passJob(
+	ctx context.Context, er *actionsv1alpha1.EphemeralRunner, pod *corev1.Pod,
+) error {
+	switch {
+	case er.Spec.JobHandle == "" && runnerStarted(pod):
+		return r.setWaiting(ctx, er, reasonIdle, "the runner is ready and has no job yet")
+	case er.Spec.JobHandle == "" || pod.Annotations[AnnotationJobHandle] == er.Spec.JobHandle:
+		return nil
+	}
+	if ready(er) {
+		// From now on the condition tells how long Forgejo has kept the job.
+		base := client.MergeFrom(er.DeepCopy())
+		meta.RemoveStatusCondition(&er.Status.Conditions, ConditionWaitingForJob)
+		if err := r.Status().Patch(ctx, er, base); err != nil {
+			return err
+		}
+	}
+	base := client.MergeFrom(pod.DeepCopy())
+	metav1.SetMetaDataAnnotation(&pod.ObjectMeta, AnnotationJobHandle, er.Spec.JobHandle)
+	return client.IgnoreNotFound(r.Patch(ctx, pod, base))
+}
+
+// setWaiting sets ConditionWaitingForJob.
+func (r *EphemeralRunnerReconciler) setWaiting(
+	ctx context.Context, er *actionsv1alpha1.EphemeralRunner, reason, message string,
+) error {
+	base := client.MergeFrom(er.DeepCopy())
+	if !meta.SetStatusCondition(&er.Status.Conditions, metav1.Condition{
+		Type: ConditionWaitingForJob, Status: metav1.ConditionTrue, Reason: reason, Message: message,
+		ObservedGeneration: er.Generation,
+	}) {
+		return nil
+	}
+	return r.Status().Patch(ctx, er, base)
 }
 
 // statusInterval is how long to wait before refreshing a live runner's
@@ -246,8 +282,7 @@ func statusInterval(er *actionsv1alpha1.EphemeralRunner, now time.Time) time.Dur
 	if er.Status.Phase == actionsv1alpha1.EphemeralRunnerRunning {
 		return runningCheckInterval
 	}
-	if (er.Spec.JobHandle != "" || !online(er)) &&
-		now.Sub(er.CreationTimestamp.Time) < jobPickupWindow {
+	if er.Spec.JobHandle != "" && now.Sub(jobAssigned(er)) < jobPickupWindow {
 		return jobPickupInterval
 	}
 	return runnerStatusInterval

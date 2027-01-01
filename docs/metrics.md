@@ -77,14 +77,14 @@ Also labelled by `namespace` and `scaleset`.
 | Metric | Type | Meaning |
 |---|---|---|
 | `forgejo_runner_operator_runners_completed_total` | counter | EphemeralRunners that finished, by `phase` (`Succeeded`, `Failed`) and `reason` (`JobFinished`, `RunnerGone`, `RunnerFailed`, `PodDeleted`, `PodNotStarted`, `InvalidConfig`). |
-| `forgejo_runner_operator_runner_startup_seconds` | histogram | For runners created for a job: time from the EphemeralRunner's creation until Forgejo reports the runner busy. Covers registration, pod scheduling, image pulls and the runner fetching its job. |
-| `forgejo_runner_operator_job_queue_seconds` | histogram | Time from the scale set first seeing a job waiting until the runner created for it starts it. It is higher than startup time when `maxRunners` holds the job back. |
+| `forgejo_runner_operator_runner_startup_seconds` | histogram | Time from creating a runner for a job, or giving the job to an idle one, until Forgejo reports the runner busy. For a new runner it covers registration, pod scheduling, image pulls and fetching the job. |
+| `forgejo_runner_operator_job_queue_seconds` | histogram | Time from the scale set first seeing a job waiting until its runner starts it. It is higher than startup time when `maxRunners` holds the job back. |
 
-Both histograms are only as fine as the polling: a runner created for a job is checked every 2 seconds until it is seen busy (for up to 2 minutes, then every 15 seconds), and a job is first seen within one `pollInterval`, which the queue time does not include. Idle runners (from `minRunners`) are not observed, since how long they wait for a job says nothing about the operator. When the operator restarts, it forgets when it first saw the jobs that are still waiting, and their queue time counts from its first poll after the restart.
+Both histograms are only as fine as the polling: a runner with a job is checked every 2 seconds until it is seen busy (for up to 2 minutes, then every 15 seconds), and a job is first seen within one `pollInterval`, which the queue time does not include. When the operator restarts, it forgets when it first saw the jobs that are still waiting, and their queue time counts from its first poll after the restart.
 
 ## Job results
 
-Labelled by `namespace`, `scaleset` and `repository`, for the runners created for a job.
+Labelled by `namespace`, `scaleset` and `repository`.
 
 | Metric | Type | Meaning |
 |---|---|---|

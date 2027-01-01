@@ -243,7 +243,8 @@ type JobPriority struct {
 type RunnerScaleSetSpec struct {
 	RunnerTemplate `json:",inline"`
 
-	// MinRunners is how many idle runners to keep waiting for work.
+	// MinRunners is how many idle runners to keep ready, so that jobs start
+	// without waiting for a pod.
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:default=0
 	// +optional

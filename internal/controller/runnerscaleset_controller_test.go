@@ -33,6 +33,22 @@ import (
 	"github.com/duchaineo1/forgejo-runner-operator/internal/forgejo"
 )
 
+// staleClient lists runners as they were some time ago.
+type staleClient struct {
+	client.Client
+	runners []actionsv1alpha1.EphemeralRunner
+}
+
+func (c staleClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if l, ok := list.(*actionsv1alpha1.EphemeralRunnerList); ok {
+		for _, er := range c.runners {
+			l.Items = append(l.Items, *er.DeepCopy())
+		}
+		return nil
+	}
+	return c.Client.List(ctx, list, opts...)
+}
+
 var _ = Describe("RunnerScaleSet controller", func() {
 	var (
 		ctx        context.Context
@@ -263,54 +279,17 @@ var _ = Describe("RunnerScaleSet controller", func() {
 		Expect(names).To(ConsistOf("linux-idle-0", "linux-idle-1"))
 	})
 
-	It("retires an idle runner, but not one that has just taken a job", func() {
-		rss := newScaleSet(2, 10)
+	It("retires idle runners", func() {
+		rss := newScaleSet(1, 10)
 		Expect(k8sClient.Create(ctx, rss)).To(Succeed())
 		reconcileSet(rss)
-		idleID, busyID := fake.addRunner("linux-idle-0", ""), fake.addRunner("linux-idle-1", "")
-		setPhase("linux-idle-0", actionsv1alpha1.EphemeralRunnerRegistered, idleID)
-		setPhase("linux-idle-1", actionsv1alpha1.EphemeralRunnerRegistered, busyID)
-		// Forgejo says it is busy; its EphemeralRunner hasn't noticed yet.
-		fake.setRunnerStatus(busyID, "active")
+		Expect(runners()).To(HaveLen(1))
 
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rss), rss)).To(Succeed())
 		rss.Spec.MinRunners = 0
-		rss.Spec.Labels = []string{"docker:docker://node:26"}
 		Expect(k8sClient.Update(ctx, rss)).To(Succeed())
 		reconcileSet(rss)
-		Expect(runners()).To(HaveLen(1))
-		Expect(runners()[0].Name).To(Equal("linux-idle-1"))
-		Expect(fake.wasDeleted(idleID)).To(BeTrue())
-		Expect(fake.wasDeleted(busyID)).To(BeFalse())
-	})
-
-	It("retires a runner in the Forgejo it is registered with, and gives up if that one is gone", func() {
-		rss := newScaleSet(2, 2)
-		Expect(k8sClient.Create(ctx, rss)).To(Succeed())
-		reconcileSet(rss)
-		first, second := fake.addRunner("linux-idle-0", ""), fake.addRunner("linux-idle-1", "")
-		setPhase("linux-idle-0", actionsv1alpha1.EphemeralRunnerRegistered, first)
-		setPhase("linux-idle-1", actionsv1alpha1.EphemeralRunnerRegistered, second)
-		fake.setRunnerStatus(second, "active")
-
-		moved := newFakeForgejo()
-		defer moved.Close()
-		moved.nextID = first - 1
-		Expect(moved.addRunner("someone else's", "")).To(Equal(first))
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rss), rss)).To(Succeed())
-		rss.Spec.Forgejo.URL = moved.URL
-		Expect(k8sClient.Update(ctx, rss)).To(Succeed())
-		reconcileSet(rss)
-		Expect(runners()).To(HaveLen(1))
-		Expect(runners()[0].Name).To(Equal("linux-idle-1"))
-		Expect(fake.wasDeleted(first)).To(BeTrue())
-		Expect(moved.wasDeleted(first)).To(BeFalse())
-
-		fake.setForbid(true)
-		reconcileSet(rss)
-		for _, er := range runners() {
-			Expect(er.Spec.Forgejo.URL).To(Equal(moved.URL))
-		}
+		Expect(runners()).To(BeEmpty())
 	})
 
 	It("deletes runners that finished their job", func() {
@@ -351,25 +330,69 @@ var _ = Describe("RunnerScaleSet controller", func() {
 		Expect(runners()[0].Name).To(Equal(busy))
 	})
 
-	It("leaves a new job to an idle runner for 5 seconds only", func() {
+	It("gives a job to an idle runner, and starts another one", func() {
 		rss := newScaleSet(1, 3)
-		rss.Spec.PollInterval.Duration = time.Minute
 		Expect(k8sClient.Create(ctx, rss)).To(Succeed())
 		reconcileSet(rss)
-		idle := runners()[0].DeepCopy()
-		idle.Status.Phase = actionsv1alpha1.EphemeralRunnerRegistered
-		meta.SetStatusCondition(&idle.Status.Conditions, metav1.Condition{
-			Type: ConditionWaitingForJob, Status: metav1.ConditionTrue, Reason: "Online",
-		})
-		Expect(k8sClient.Status().Update(ctx, idle)).To(Succeed())
 
 		fake.setJobs(job(1, "h-1"))
-		Expect(reconcileSet(rss).RequeueAfter).To(Equal(5 * time.Second))
-		Expect(runners()).To(HaveLen(1))
+		reconcileSet(rss)
+		Expect(runnerHandles()).To(ConsistOf("h-1", ""))
+		er := &actionsv1alpha1.EphemeralRunner{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: "linux-idle-0"}, er)).To(Succeed())
+		Expect(er.Spec.JobHandle).To(Equal("h-1"))
+		Expect(er.Spec.JobID).To(BeEquivalentTo(1))
+		Expect(jobAssigned(er)).To(BeTemporally("~", now, time.Second))
+		Expect(er.Annotations).To(HaveKey(AnnotationJobFirstSeen))
 
-		now = now.Add(5 * time.Second)
-		Expect(reconcileSet(rss).RequeueAfter).To(Equal(time.Minute))
-		Expect(runnerHandles()).To(ConsistOf("", "h-1"))
+		reconcileSet(rss)
+		Expect(runnerHandles()).To(ConsistOf("h-1", ""))
+	})
+
+	It("gives a job once, whatever the cache shows", func() {
+		rss := newScaleSet(2, 5)
+		Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+		reconcileSet(rss)
+		fake.setJobs(job(1, "h-1"))
+		reconcileSet(rss)
+		Expect(runnerHandles()).To(ConsistOf("h-1", "", ""))
+
+		// The next reconcile sees idle-0 without its job, and idle-1 ready.
+		stale := runners()
+		for i := range stale {
+			stale[i].Spec.JobHandle = ""
+			if stale[i].Name == "linux-idle-1" {
+				meta.SetStatusCondition(&stale[i].Status.Conditions, metav1.Condition{
+					Type: ConditionWaitingForJob, Status: metav1.ConditionTrue, Reason: reasonIdle,
+				})
+			}
+		}
+		reconciler.Client = staleClient{k8sClient, stale}
+		reconcileSet(rss)
+		Expect(runnerHandles()).To(ConsistOf("h-1", "", ""))
+	})
+
+	It("leaves a runner alone that only looks idle", func() {
+		rss := newScaleSet(1, 1)
+		Expect(k8sClient.Create(ctx, rss)).To(Succeed())
+		reconcileSet(rss)
+		stale := runners()
+		fake.setJobs(job(1, "h-1"))
+		reconcileSet(rss)
+		reconciler.Client = staleClient{k8sClient, stale}
+
+		reconciler.jobs = jobTracker{} // as after a restart
+		fake.setJobs(job(2, "h-2"))    // h-1 has just started
+		reconcileSet(rss)
+		Expect(runnerHandles()).To(ConsistOf("h-1"))
+
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rss), rss)).To(Succeed())
+		rss.Spec.MinRunners = 0
+		Expect(k8sClient.Update(ctx, rss)).To(Succeed())
+		fake.setJobs()
+		now = now.Add(2 * boundRunnerGrace) // the operator has forgotten h-1
+		reconcileSet(rss)
+		Expect(runnerHandles()).To(ConsistOf("h-1"))
 	})
 
 	It("gives the slot of a job Forgejo holds back to another job", func() {
