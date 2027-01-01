@@ -363,6 +363,21 @@ func (c *Client) DeclareRunner(ctx context.Context, reg *Registration, version s
 		map[string]any{"version": version, "labels": labels}, nil)
 }
 
+// FailTask ends a task as failed, as the registered runner that has it.
+func (c *Client) FailTask(ctx context.Context, reg *Registration, taskID int64, now time.Time) error {
+	return c.send(ctx, "update_task", http.MethodPost, "/api/actions/runner.v1.RunnerService/UpdateTask", nil,
+		http.Header{"X-Runner-Uuid": {reg.UUID}, "X-Runner-Token": {reg.Token}},
+		map[string]any{"state": map[string]any{
+			"id": strconv.FormatInt(taskID, 10), "result": "RESULT_FAILURE", "stoppedAt": now.UTC().Format(time.RFC3339),
+		}}, nil)
+}
+
+// RerunJob starts another attempt of a job that has ended, and of the jobs that
+// need it. Forgejo deletes the artifacts of the run.
+func (c *Client) RerunJob(ctx context.Context, repository string, id int64) error {
+	return c.do(ctx, "rerun_job", http.MethodPost, jobPath(repository, id)+"/rerun", nil, nil, nil)
+}
+
 func (c *Client) do(ctx context.Context, op, method, path string, query url.Values, in, out any) error {
 	return c.send(ctx, op, method, "/api/v1"+path, query,
 		http.Header{"Authorization": {"token " + c.token}}, in, out)

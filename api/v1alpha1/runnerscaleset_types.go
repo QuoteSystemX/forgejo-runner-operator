@@ -189,6 +189,14 @@ type RunnerTemplate struct {
 	// +optional
 	PodStartTimeout metav1.Duration `json:"podStartTimeout,omitempty"`
 
+	// RerunLostJobs is how often a job is started again after its runner failed
+	// or its pod was taken away in the middle of it. 0 turns it off. It needs
+	// Forgejo 17 and a token with write:repository.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=10
+	// +optional
+	RerunLostJobs int32 `json:"rerunLostJobs,omitempty"`
+
 	// Template is merged into every runner pod. A container named "runner"
 	// in it is merged with the one the operator builds, so its resources,
 	// env and volume mounts apply to the runner itself.

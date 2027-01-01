@@ -37,7 +37,7 @@ stateDiagram-v2
 | `reason`, `message` | Why the phase last changed |
 | `runnerId`, `runnerUuid`, `runnerName` | The registration in Forgejo |
 | `podName` | The runner pod |
-| `conditions` | `Degraded` while Forgejo cannot be reached or refuses the registration, or while the Secret or pod of an earlier runner with the same name still exists (`NameTaken`). `WaitingForJob`: when the runner came online without a job. `PodStarted` is `False` while something keeps the pod from starting, with the reason, such as `Unschedulable` or `ImagePullBackOff` |
+| `conditions` | `Degraded` while Forgejo cannot be reached or refuses the registration, or while the Secret or pod of an earlier runner with the same name still exists (`NameTaken`). `WaitingForJob`: when the runner came online without a job. `PodStarted` is `False` while something keeps the pod from starting, with the reason, such as `Unschedulable` or `ImagePullBackOff`. `JobRerun`, for a [lost job](runnerscaleset.md#lost-jobs): `True` once it was started again, else the reason: `Pending` while the operator is at it, `LimitReached`, `NotNeeded` (it passed or was cancelled), `NewAttempt` (it was started again already), `Forbidden`, `NotFound` (Forgejo is too old, or the workflow run was deleted) or `GaveUp` (no success for 20 minutes) |
 
 ## Debugging
 

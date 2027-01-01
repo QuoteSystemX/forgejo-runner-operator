@@ -179,6 +179,12 @@ While none could ever be read, that goes for all of them: then it is the token.
    is deleted and its runner Failed. The scale set deletes finished
    runners (Failed ones after an hour). A finalizer `DELETE`s the Forgejo registration in case the runner
    never ran a job (Forgejo only removes ephemeral runners that did).
+5. With `rerunLostJobs`, a runner that failed while its job ran, or whose pod was being
+   deleted or evicted when it ended, gets the condition `JobRerun: Pending` in the same update
+   as its final phase, and the scale set keeps it until the condition is settled. Forgejo
+   starts only ended jobs again, and would notice a vanished runner after 10 minutes, so the
+   operator first ends the task as failed with the runner's own credentials. A job whose
+   handle has changed was already started again, so a repeated request can't start it twice.
 
 ### Replicas
 

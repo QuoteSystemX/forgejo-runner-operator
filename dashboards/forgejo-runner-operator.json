@@ -1322,6 +1322,18 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
+          "expr": "sum by (repository) (increase(forgejo_runner_operator_jobs_rerun_total{namespace=~\"$namespace\", scaleset=~\"$scaleset\"}[$__range]))",
+          "legendFormat": "",
+          "refId": "G",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
           "expr": "sum by (repository) (increase(forgejo_runner_operator_jobs_completed_total{namespace=~\"$namespace\", scaleset=~\"$scaleset\", result=\"unknown\"}[$__range]))",
           "legendFormat": "",
           "refId": "E",
@@ -1359,8 +1371,9 @@
               "Value #B": 2,
               "Value #C": 3,
               "Value #D": 4,
-              "Value #E": 5,
-              "Value #F": 6
+              "Value #G": 5,
+              "Value #E": 6,
+              "Value #F": 7
             },
             "renameByName": {
               "repository": "Repository",
@@ -1369,6 +1382,7 @@
               "Value #B": "Failed",
               "Value #C": "Cancelled",
               "Value #D": "Lost",
+              "Value #G": "Run again",
               "Value #E": "Unknown"
             }
           }

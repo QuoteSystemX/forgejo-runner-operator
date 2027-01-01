@@ -89,6 +89,7 @@ Labelled by `namespace`, `scaleset` and `repository`, for the runners created fo
 | Metric | Type | Meaning |
 |---|---|---|
 | `forgejo_runner_operator_jobs_completed_total` | counter | Jobs that ended, by `result`: `success`, `failure`, `cancelled`, `lost` (the runner failed or its pod was removed in the middle of the job; Forgejo shows such a job as failed) or `unknown`. |
+| `forgejo_runner_operator_jobs_rerun_total` | counter | Jobs started again because their runner was lost, by `repository`. See [Lost jobs](runnerscaleset.md#lost-jobs). |
 | `forgejo_runner_operator_job_duration_seconds` | histogram | How long the jobs that succeeded or failed ran, from Forgejo's times, without the time in the queue. |
 
 When a runner is done, the operator asks Forgejo once how its job ended. That needs Forgejo 17 or newer and what [Run details](runnerscaleset.md#run-details) need. Without it every result is `unknown`, and there are no durations. An attempt counts as `unknown` too when the job was started again before the operator asked. Jobs whose `EphemeralRunner` somebody deleted are not counted.
@@ -97,7 +98,7 @@ When a runner is done, the operator asks Forgejo once how its job ended. That ne
 
 | Metric | Type | Meaning |
 |---|---|---|
-| `forgejo_runner_operator_forgejo_requests_total` | counter | Forgejo API calls, by `operation` (`list_jobs`, `register_runner`, `get_runner`, `list_runners`, `delete_runner`, `declare_runner`, `get_run`, `list_run_jobs`, `get_job`) and `code` (the HTTP status, or `error` when no answer came). While the token lacks `read:repository`, `get_run` or `list_run_jobs` gets a 403 about once a minute, and `get_job` one for each finished job; see [Run details](runnerscaleset.md#run-details). |
+| `forgejo_runner_operator_forgejo_requests_total` | counter | Forgejo API calls, by `operation` (`list_jobs`, `register_runner`, `get_runner`, `list_runners`, `delete_runner`, `declare_runner`, `get_run`, `list_run_jobs`, `get_job`, `update_task`, `rerun_job`) and `code` (the HTTP status, or `error` when no answer came). While the token lacks `read:repository`, `get_run` or `list_run_jobs` gets a 403 about once a minute, and `get_job` one for each finished job; see [Run details](runnerscaleset.md#run-details). |
 | `forgejo_runner_operator_forgejo_request_duration_seconds` | histogram | API call latency, by `operation`. |
 
 ## Job cache

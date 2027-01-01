@@ -179,7 +179,8 @@ func leaveToIdle(jobs []forgejo.Job, times map[string]jobTimes, spare int, now t
 
 // keepFinished reports whether a finished runner stays to be inspected. Of the
 // failed idle ones only failedIdle, the newest, does: they have no job that
-// would limit how many there can be.
+// would limit how many there can be. A runner whose job is to be started again
+// stays until that is done.
 func keepFinished(
 	er *actionsv1alpha1.EphemeralRunner, jobWaits bool, failedIdle *actionsv1alpha1.EphemeralRunner, now time.Time,
 ) bool {
@@ -187,7 +188,7 @@ func keepFinished(
 	if jobWaits {
 		retention = failedRunnerRetryDelay
 	}
-	return er.Status.Phase == actionsv1alpha1.EphemeralRunnerFailed &&
+	return rerunPending(er) || er.Status.Phase == actionsv1alpha1.EphemeralRunnerFailed &&
 		now.Sub(er.CreationTimestamp.Time) < retention &&
 		(er.Spec.JobHandle != "" || er == failedIdle)
 }

@@ -28,6 +28,9 @@ type fakeForgejo struct {
 	runReads   []string
 	// oneJob is the only job that can be asked for by its ID.
 	oneJob forgejo.Job
+	// reruns counts how often it was started again. It needs the job to have failed.
+	reruns     int
+	rerunsFail int // HTTP status instead of a rerun
 	// failRegister makes registration answer 500.
 	failRegister bool
 	// forbid makes every request answer 403, like a token that doesn't own the scope.
@@ -59,6 +62,10 @@ func (f *fakeForgejo) serve(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	if r.URL.Path == "/api/actions/runner.v1.RunnerService/Declare" {
 		f.serveDeclare(w, r)
+		return
+	}
+	if r.URL.Path == "/api/actions/runner.v1.RunnerService/UpdateTask" {
+		f.serveUpdateTask(w, r)
 		return
 	}
 	if r.Header.Get("Authorization") != "token test-token" {
@@ -143,6 +150,18 @@ func (f *fakeForgejo) serveRun(w http.ResponseWriter, r *http.Request, path stri
 		writeJSON(w, http.StatusOK, f.oneJob)
 		return
 	}
+	if r.Method == http.MethodPost && path == fmt.Sprintf("acme/web/actions/jobs/%d/rerun", f.oneJob.ID) {
+		switch {
+		case f.rerunsFail != 0:
+			http.Error(w, "{}", f.rerunsFail)
+		case f.oneJob.Status != forgejo.JobStatusFailure:
+			http.Error(w, "job is still running", http.StatusBadRequest)
+		default:
+			f.reruns++
+			w.WriteHeader(http.StatusNoContent)
+		}
+		return
+	}
 	_, idAndRest, _ := strings.Cut(path, "/actions/runs/")
 	idText, jobs := strings.CutSuffix(idAndRest, "/jobs")
 	id, _ := strconv.ParseInt(idText, 10, 64)
@@ -170,6 +189,21 @@ func (f *fakeForgejo) setRuns(forbid bool, runs map[int64]fakeRun) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.runs, f.forbidRuns = runs, forbid
+}
+
+// serveUpdateTask ends the one job in the name of its runner.
+func (f *fakeForgejo) serveUpdateTask(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		State struct{ ID, Result string }
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if body.State.ID != fmt.Sprint(f.oneJob.TaskID) || body.State.Result != "RESULT_FAILURE" ||
+		r.Header.Get("x-runner-uuid") == "" || !strings.HasPrefix(r.Header.Get("x-runner-token"), "token-") {
+		http.Error(w, "{}", http.StatusUnauthorized)
+		return
+	}
+	f.oneJob.Status = forgejo.JobStatusFailure
+	writeJSON(w, http.StatusOK, struct{}{})
 }
 
 func (f *fakeForgejo) setOneJob(job forgejo.Job) {

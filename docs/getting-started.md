@@ -56,7 +56,7 @@ The operator registers and deletes runners through the Forgejo API. Forgejo only
 
 The `Repository` and `Organization` scopes have been tested end to end. The permissions in the other rows follow Forgejo's token permission model.
 
-For priorities by workflow, event or branch, to see which jobs wait for others, and for [job results](metrics.md#job-results) in the metrics, the token also needs `read:repository`. It is optional, see [Run details](runnerscaleset.md#run-details).
+For priorities by workflow, event or branch, to see which jobs wait for others, and for [job results](metrics.md#job-results) in the metrics, the token also needs `read:repository`. It is optional, see [Run details](runnerscaleset.md#run-details). To [start lost jobs again](runnerscaleset.md#lost-jobs), the token needs `write:repository` instead, and its user has to be able to write to the repositories.
 
 Store the token in a Secret in the namespace the runners will run in:
 
