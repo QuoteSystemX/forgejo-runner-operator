@@ -255,6 +255,12 @@ type RunnerScaleSetSpec struct {
 	// +optional
 	MaxRunners int32 `json:"maxRunners,omitempty"`
 
+	// SlotSharing lets this scale set use the slots that others of its group
+	// leave free, and the others use its own. Without it, maxRunners is a fixed
+	// limit.
+	// +optional
+	SlotSharing *SlotSharing `json:"slotSharing,omitempty"`
+
 	// PollInterval is how often Forgejo is asked for waiting jobs.
 	// +kubebuilder:default="3s"
 	// +optional
@@ -267,6 +273,25 @@ type RunnerScaleSetSpec struct {
 	// +kubebuilder:validation:MaxItems=50
 	// +optional
 	Priorities []JobPriority `json:"priorities,omitempty"`
+}
+
+// SlotSharing puts a scale set into a group. All runners of the group together
+// take no more room than if every set ran its maxRunners.
+type SlotSharing struct {
+	// Group is a name of your choice. Scale sets of the same namespace with the
+	// same group share their slots.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	Group string `json:"group"`
+
+	// RunnerSize is how much room one runner of this set takes compared to those
+	// of the others: with 4, one runner here and four runners of size 1 stand
+	// for each other.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1000
+	// +kubebuilder:default=1
+	// +optional
+	RunnerSize int32 `json:"runnerSize,omitempty"`
 }
 
 // QueuedJob is a job that has not started, and why.

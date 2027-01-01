@@ -145,6 +145,95 @@ var _ = Describe("RunnerScaleSet controller", func() {
 		Expect(meta.IsStatusConditionTrue(got.Status.Conditions, ConditionReady)).To(BeTrue())
 	})
 
+	Describe("sharing slots", func() {
+		var rss, gpu *actionsv1alpha1.RunnerScaleSet
+		member := func(name, group string, maxRunners int32) *actionsv1alpha1.RunnerScaleSet {
+			set := newScaleSet(0, maxRunners)
+			set.Name, set.Spec.Labels = name, []string{name + ":docker://node:24"}
+			set.Spec.SlotSharing = &actionsv1alpha1.SlotSharing{Group: group}
+			Expect(k8sClient.Create(ctx, set)).To(Succeed())
+			return set
+		}
+		gpuJobs := func() []forgejo.Job {
+			return []forgejo.Job{job(11, "g-1", "gpu"), job(12, "g-2", "gpu"), job(13, "g-3", "gpu"), job(14, "g-4", "gpu")}
+		}
+
+		BeforeEach(func() {
+			rss, gpu = member("docker", "node", 1), member("gpu", "node", 2)
+			fake.setJobs(job(1, "h-1"), job(2, "h-2"), job(3, "h-3"), job(4, "h-4"))
+		})
+
+		It("uses what other sets of the group leave free", func() {
+			reconcileSet(rss)
+			Expect(runnerHandles()).To(ConsistOf("h-1"), "the other set has not been polled yet")
+			reconcileSet(gpu)
+			reconcileSet(rss)
+			Expect(runnerHandles()).To(ConsistOf("h-1", "h-2", "h-3"))
+		})
+
+		It("counts only sets of the group that stay", func() {
+			reconcileSet(member("other", "elsewhere", 1))
+			leaving := member("leaving", "node", 1)
+			reconcileSet(leaving)
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(leaving), leaving)).To(Succeed())
+			leaving.Finalizers = []string{"test.example/hold"}
+			Expect(k8sClient.Update(ctx, leaving)).To(Succeed())
+			DeferCleanup(func() {
+				leaving.Finalizers = nil
+				Expect(k8sClient.Update(ctx, leaving)).To(Succeed())
+			})
+			Expect(k8sClient.Delete(ctx, leaving)).To(Succeed())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(leaving), leaving)).To(Succeed())
+			reconcileSet(gpu)
+			reconcileSet(rss)
+			Expect(runnerHandles()).To(ConsistOf("h-1", "h-2", "h-3"))
+		})
+
+		It("gives slots back when its runners end while Forgejo is away", func() {
+			reconcileSet(gpu)
+			reconcileSet(rss)
+			Expect(runners()).To(HaveLen(3))
+			fake.setJobs(gpuJobs()...)
+			reconcileSet(gpu)
+			Expect(runners()).To(HaveLen(3), "docker has all slots")
+
+			for _, er := range runners() {
+				setPhase(er.Name, actionsv1alpha1.EphemeralRunnerSucceeded, 0)
+			}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rss), rss)).To(Succeed())
+			rss.Spec.Forgejo.TokenSecretRef.Name = "missing"
+			Expect(k8sClient.Update(ctx, rss)).To(Succeed())
+			reconcileSet(rss)
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rss), rss)).To(Succeed())
+			Expect(rss.Status.CurrentRunners).To(BeZero())
+			reconcileSet(gpu)
+			Expect(runnerHandles()).To(ContainElements("g-1", "g-2"))
+		})
+
+		It("forgets a set that stops sharing", func() {
+			reconcileSet(gpu)
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(gpu), gpu)).To(Succeed())
+			sharing := gpu.Spec.SlotSharing
+			gpu.Spec.SlotSharing = nil
+			Expect(k8sClient.Update(ctx, gpu)).To(Succeed())
+			reconcileSet(gpu)
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(gpu), gpu)).To(Succeed())
+			gpu.Spec.SlotSharing = sharing
+			Expect(k8sClient.Update(ctx, gpu)).To(Succeed())
+			reconcileSet(rss)
+			Expect(runnerHandles()).To(ConsistOf("h-1"), "it may have started runners")
+		})
+
+		It("forgets a deleted set", func() {
+			reconcileSet(gpu)
+			Expect(k8sClient.Delete(ctx, gpu)).To(Succeed())
+			reconcileSet(gpu)
+			member("gpu", "node", 2)
+			reconcileSet(rss)
+			Expect(runnerHandles()).To(ConsistOf("h-1"), "the new set may have runners")
+		})
+	})
+
 	It("does not create a second runner for the same job", func() {
 		rss := newScaleSet(0, 10)
 		Expect(k8sClient.Create(ctx, rss)).To(Succeed())

@@ -29,7 +29,7 @@ spec:
 
 Every `pollInterval`, the operator asks Forgejo for the scope's active jobs and:
 
-- **Starts one runner per waiting job** it can serve, bound to that job: Forgejo gives the runner that job and no other. The set never runs more than `maxRunners` runners at once. Jobs beyond that wait for a runner to finish.
+- **Starts one runner per waiting job** it can serve, bound to that job: Forgejo gives the runner that job and no other. The set never runs more than `maxRunners` runners at once, unless it [shares slots](#shared-slots). Jobs beyond that wait for a runner to finish.
 - **Shares the slots between repositories.** A free slot goes to the repository with the fewest runners in the set (not counting idle ones that took a job), so one repository with many jobs doesn't keep the others waiting. Within a repository, the oldest job comes first. [Priorities](#priorities) go before both.
 - **Lets held jobs step aside.** Forgejo reports a job held back by a [concurrency group](https://forgejo.org/docs/latest/user/actions/reference/#concurrency) as waiting too. Its runner uses a slot only while no other job needs it. When more jobs wait than the set has slots, a held job may start later than Forgejo releases it: usually within about a minute, but with many held jobs it can take a minute (or a slow pod start) for each held job without a runner (see [the design](design.md#held-jobs)).
 - **Keeps `minRunners` idle runners** that take any job they can serve. They save the pod start-up time, at the cost of pods waiting around. For its first 5 seconds, a new job is left to an idle runner that is online; if it still waits then, it gets a runner of its own. Each job that other runners in the scope (another set's, say) run with the same labels counts as taking one of this set's idle runners, because Forgejo doesn't tell whose it is; so fewer new jobs, or none, are left to them.
@@ -95,7 +95,7 @@ my-org/web    deploy   NeedsOtherJobs      it needs other jobs first: test
 | `RunnerStarting` | The job's runner, or an idle one that could take the job, is being created or is starting. |
 | `RunnerNotStarted` | Something keeps the runner's pod from starting: no node has room, an image can't be pulled. The message is Kubernetes' own. |
 | `RunnerFailed` | The runner failed. The job gets a new one within a minute. |
-| `MaxRunnersReached` | The set has `maxRunners` runners, and none of them is for this job. |
+| `MaxRunnersReached` | The set has `maxRunners` runners, and none of them is for this job. Or it [shares slots](#shared-slots), and none is free. |
 | `HeldByForgejo` | A runner asked for the job and didn't get it, most likely because another run of its [concurrency group](https://forgejo.org/docs/latest/user/actions/reference/#concurrency) is not finished. |
 | `NeedsOtherJobs` | The jobs in its `needs` are not finished. These come last in the list and are not part of `waitingJobs`. Needs [run details](#run-details). |
 
@@ -108,6 +108,34 @@ Which workflow, event and branch a job belongs to, which jobs need others, and h
 The condition `RunDetails` tells: `True`, or `False` with the cause, such as `Forbidden`. It appears with the first job, and never with an older Forgejo. To stay cheap for Forgejo, each run is read once, and again every 30 seconds while it has jobs that need others.
 
 The operator learns of a run from its active jobs. So `NeedsOtherJobs` is also missing while the jobs that are needed run elsewhere: on other runners than the operator's, or in a scale set of another namespace, or with other `spec.forgejo` settings.
+
+## Shared slots
+
+`maxRunners` keeps the cluster from being overloaded, but a set with a full queue can't use what another one leaves free. Sets of the same group can:
+
+```yaml
+kind: RunnerScaleSet
+metadata: {name: linux}
+spec:
+  maxRunners: 4
+  slotSharing: {group: ci}
+---
+kind: RunnerScaleSet
+metadata: {name: linux-big}
+spec:
+  maxRunners: 1
+  slotSharing: {group: ci, runnerSize: 4}   # as much as four runners of `linux`
+```
+
+Together they have room for 4 × 1 + 1 × 4 = 8. While no big job waits, `linux` runs up to 8 jobs. While `linux` is empty, `linux-big` runs 2.
+
+- **The total is never exceeded.** All runners of the group together take at most what they would if each set ran its `maxRunners`. Choose `runnerSize` by what a runner requests, memory for example. The operator doesn't compare it with the pods.
+- **A set's own share comes first.** As soon as a job waits that fits into the share of its set, no other set borrows more, and borrowed runners that have no job are removed. Runners with a job stay, also while their pod is starting, so the job may have to wait until enough of them end.
+- **Only jobs borrow.** Idle runners for `minRunners` stay within the set's own `maxRunners`.
+- **Groups end at the namespace.** Sets in other namespaces with the same group name don't count.
+- **The entry in Forgejo's runner list** and the limit on the dashboard keep showing the set's own `maxRunners`.
+
+After the operator restarts, a set's share is not lent until the set has reached Forgejo once. A lower `maxRunners` or another `runnerSize` takes full effect as jobs end. Runners of a set that leaves the group no longer count, so let them finish first.
 
 ## Lost jobs
 
@@ -142,7 +170,9 @@ The condition `JobRerun` and the events of the [EphemeralRunner](ephemeralrunner
 | `forgejo.caBundleRef` | | ConfigMap key with a PEM CA bundle, for an instance behind a private CA. Trusted by the operator and the runner, on top of the system CAs. |
 | `labels` | required | Labels in forgejo-runner form: `name:docker://image` or `name:host` |
 | `minRunners` | `0` | Idle runners to keep waiting for work |
-| `maxRunners` | `10` | Most runners (idle and busy) at once |
+| `maxRunners` | `10` | Most runners (idle and busy) at once; with `slotSharing`, the share of this set |
+| `slotSharing.group` | | Sets of the namespace with the same group use each other's free slots. See [Shared slots](#shared-slots). |
+| `slotSharing.runnerSize` | `1` | How much room a runner of this set takes, compared to those of the other sets |
 | `pollInterval` | `3s` | How often Forgejo is asked for waiting jobs |
 | `priorities` | | Which waiting jobs start first. See [Priorities](#priorities). |
 | `runnerImage` | `code.forgejo.org/forgejo/runner:13.3.0` | forgejo-runner image (12.8 or newer) |

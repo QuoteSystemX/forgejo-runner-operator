@@ -81,10 +81,11 @@ func jobPriority(rules []priorityRule, job forgejo.Job, repository string, run f
 
 // explainQueue fills in Queue and Reasons. waiting are all waiting jobs, unbound
 // the ones that compete for the slots, next those that didn't get one, in order.
-// idle are the runners without a job, which may hold the slots.
+// idle are the runners without a job, which may hold the slots. full says why
+// there is no free slot.
 func (p *scalePlan) explainQueue(
 	waiting, unbound, next []forgejo.Job, runners, idle []*actionsv1alpha1.EphemeralRunner,
-	times map[string]jobTimes, maxRunners int, now time.Time,
+	times map[string]jobTimes, full string, now time.Time,
 ) {
 	runnerOf := map[string]*actionsv1alpha1.EphemeralRunner{}
 	for _, er := range runners {
@@ -122,7 +123,7 @@ func (p *scalePlan) explainQueue(
 			reason, message = reasonHeldByForgejo, "Forgejo did not hand it out when it was last tried, "+
 				"most likely because of its concurrency group; other jobs use the runners"
 		default:
-			reason, message = reasonMaxRunnersReached, fmt.Sprintf("the scale set has all of its runners (maxRunners: %d)", maxRunners)
+			reason, message = reasonMaxRunnersReached, full
 		}
 		p.Reasons[reason]++
 		explained[j.Handle] = [2]string{reason, message}

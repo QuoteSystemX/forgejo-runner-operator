@@ -54,7 +54,7 @@ func TestPlanScaleStartsHigherPrioritiesFirst(t *testing.T) {
 		"low": {priority: -1, firstSeen: planNow}, "top": {priority: 5, firstSeen: planNow},
 		"a1": {firstSeen: planNow}, "a2": {firstSeen: planNow}, "b": {firstSeen: planNow},
 	}
-	p := planScale(jobs, nil, times, 0, 5, "h", time.Time{}, planNow)
+	p := planScale(jobs, nil, times, 0, 5, nil, "h", time.Time{}, planNow)
 	if got := handles(p.BindJobs); !slices.Equal(got, []string{"top", "b", "a1", "a2", "low"}) {
 		t.Errorf("BindJobs = %v: want top first, then b, whose repository has no runner, low last", got)
 	}
@@ -67,14 +67,14 @@ func TestPlanScaleExplainsSlotsHeldByIdleRunners(t *testing.T) {
 		Type: ConditionPodStarted, Status: metav1.ConditionFalse, Reason: "ImagePullBackOff",
 	}}
 	p := planScale([]forgejo.Job{waitingJob(1, "a"), waitingJob(2, "b")}, []*actionsv1alpha1.EphemeralRunner{stuck},
-		nil, 1, 1, "h", time.Time{}, planNow)
+		nil, 1, 1, nil, "h", time.Time{}, planNow)
 	if p.Queue[0].Reason != reasonRunnerNotStarted || p.Queue[1].Reason != reasonMaxRunnersReached {
 		t.Errorf("Queue = %+v, want a to wait for idle-0 and b for a slot", p.Queue)
 	}
 
 	held := map[string]jobTimes{"a": {held: planNow}}
 	p = planScale([]forgejo.Job{waitingJob(1, "a")}, []*actionsv1alpha1.EphemeralRunner{stuck},
-		held, 1, 1, "h", time.Time{}, planNow)
+		held, 1, 1, nil, "h", time.Time{}, planNow)
 	if p.Queue[0].Reason != reasonHeldByForgejo {
 		t.Errorf("Queue = %+v, want a to be held", p.Queue)
 	}
@@ -84,7 +84,7 @@ func TestPlanScaleExplainsSlotsHeldByIdleRunners(t *testing.T) {
 	taken.Status = forgejo.JobStatusRunning
 	ready := onlineIdle("idle-0", "h", actionsv1alpha1.EphemeralRunnerRegistered)
 	p = planScale([]forgejo.Job{taken, waitingJob(2, "b")}, []*actionsv1alpha1.EphemeralRunner{ready},
-		nil, 1, 1, "h", time.Time{}, planNow)
+		nil, 1, 1, nil, "h", time.Time{}, planNow)
 	if p.Queue[0].Reason != reasonMaxRunnersReached {
 		t.Errorf("Queue = %+v, want b to wait for a slot", p.Queue)
 	}
@@ -107,7 +107,7 @@ func TestPlanScaleGivesLowPrioritiesATurn(t *testing.T) {
 			"low":    {firstSeen: planNow.Add(-tc.lowWaited)},
 			"high-1": {priority: 1, firstSeen: planNow}, "high-2": {priority: 1, firstSeen: planNow},
 		}
-		p := planScale(jobs, nil, times, 0, tc.max, "h", planNow.Add(-tc.lastTurn), planNow)
+		p := planScale(jobs, nil, times, 0, tc.max, nil, "h", planNow.Add(-tc.lastTurn), planNow)
 		if got := handles(p.BindJobs); !slices.Equal(got, tc.want) || p.Turn != tc.turn {
 			t.Errorf("%s: BindJobs = %v, Turn = %v, want %v, %v", name, got, p.Turn, tc.want, tc.turn)
 		}
@@ -121,7 +121,7 @@ func TestPlanScaleTurnSkipsNewJobsAndCountsForItsRepository(t *testing.T) {
 		"low-new": {firstSeen: planNow}, "low-old": {firstSeen: planNow.Add(-time.Hour)},
 		"high-a": {priority: 1, firstSeen: planNow}, "high-b": {priority: 1, firstSeen: planNow},
 	}
-	p := planScale(jobs, nil, times, 0, 2, "h", time.Time{}, planNow)
+	p := planScale(jobs, nil, times, 0, 2, nil, "h", time.Time{}, planNow)
 	if got := handles(p.BindJobs); !slices.Equal(got, []string{"low-old", "high-b"}) {
 		t.Errorf("BindJobs = %v, want [low-old high-b]: high-a is of the repository that had the turn", got)
 	}
@@ -150,7 +150,7 @@ func TestPlanScaleExplainsTheQueue(t *testing.T) {
 
 	p := planScale(jobs, []*actionsv1alpha1.EphemeralRunner{runner("starting"), stuck, failed, held, leaving},
 		map[string]jobTimes{"last": {priority: -1}, "next": {repository: "acme/web", firstSeen: planNow}, "tried": {held: planNow}},
-		0, 4, "h", planNow, planNow)
+		0, 4, nil, "h", planNow, planNow)
 	want := []string{
 		"starting RunnerStarting", "stuck RunnerNotStarted", "failed RunnerFailed", "held HeldByForgejo",
 		"leaving RunnerStarting", "next RunnerStarting", "last MaxRunnersReached", "tried HeldByForgejo",
@@ -178,7 +178,7 @@ func TestQueueIsLimited(t *testing.T) {
 	for i := range int64(30) {
 		jobs = append(jobs, waitingJob(i, fmt.Sprint("h", i)))
 	}
-	p := planScale(jobs, nil, nil, 0, 5, "h", time.Time{}, planNow)
+	p := planScale(jobs, nil, nil, 0, 5, nil, "h", time.Time{}, planNow)
 	p.addBlocked([]forgejo.Job{{ID: 99}}, nil)
 	if len(p.Queue) != maxQueueShown || p.Reasons[reasonMaxRunnersReached] != 25 || p.Reasons[reasonNeedsOtherJobs] != 1 {
 		t.Errorf("%d jobs in Queue, Reasons = %v, want %d jobs and all 31 counted", len(p.Queue), p.Reasons, maxQueueShown)

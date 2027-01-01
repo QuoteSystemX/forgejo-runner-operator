@@ -74,4 +74,4 @@ spec:
     - "k8s:docker://node:24-bookworm"
 ```
 
-It accepts every [RunnerScaleSet runner field](runnerscaleset.md#spec-fields) except `minRunners`, `maxRunners`, `pollInterval` and `priorities`.
+It accepts every [RunnerScaleSet runner field](runnerscaleset.md#spec-fields) except `minRunners`, `maxRunners`, `slotSharing`, `pollInterval` and `priorities`.

@@ -352,9 +352,12 @@ func (p scalePlan) nextPoll(poll time.Duration) time.Duration {
 // by asking for its job. Held jobs may use slots nobody else needs, and start at
 // once when released. While other jobs wait, their runners go, and the held jobs
 // are tried again one at a time. lastTurn is when a plan last had a Turn.
+//
+// grant is asked how many runners the set may have, given how many it has and
+// wants. nil stands for maxRunners.
 func planScale(
 	jobs []forgejo.Job, runners []*actionsv1alpha1.EphemeralRunner, times map[string]jobTimes,
-	minRunners, maxRunners int, hash string, lastTurn, now time.Time,
+	minRunners, maxRunners int, grant func(runners, want int) int, hash string, lastTurn, now time.Time,
 ) scalePlan {
 	var p scalePlan
 
@@ -440,7 +443,14 @@ func planScale(
 	unbound = leaveToIdle(unbound, times, min(spareIdle(idle, runningIdle, jobs, bound), minRunners), now)
 	p.LeftToIdle = waitingUnbound - len(unbound)
 
-	free := max(maxRunners-active, 0)
+	limit, full := maxRunners, fmt.Sprintf("the scale set has all of its runners (maxRunners: %d)", maxRunners)
+	if grant != nil {
+		// Only jobs borrow slots, idle runners don't.
+		withIdle := active + len(unbound) + max(minRunners-len(idle), 0)
+		limit = grant(active, max(active+len(unbound), min(withIdle, maxRunners)))
+		full = "the scale sets that share slots have no free one"
+	}
+	free, over := max(limit-active, 0), max(active-limit, 0)
 	mayRetry := !retrying && now.Sub(lastTry) >= heldRetryDelay
 	pick := pickJobs(unbound, times, free, repoRunners, mayRetry, now.Sub(lastTurn) >= lowPriorityTurn, now)
 	p.BindJobs, p.Turn = pick.picked, pick.turn
@@ -449,9 +459,14 @@ func planScale(
 	slices.SortFunc(held, func(a, b *actionsv1alpha1.EphemeralRunner) int {
 		return cmp.Compare(b.Spec.JobID, a.Spec.JobID)
 	})
-	p.Release = held[:min(pick.short, len(held))]
-	p.explainQueue(waitingJobs, unbound, pick.next, runners, idle, times, maxRunners, now)
-	need := minRunners - len(idle)
+	p.Release = held[:min(pick.short+over, len(held))]
+	// What others need back and no held job gives, idle runners do.
+	keepIdle := minRunners
+	if over -= len(p.Release); over > 0 {
+		keepIdle = min(keepIdle, max(len(idle)-over, 0))
+	}
+	p.explainQueue(waitingJobs, unbound, pick.next, runners, idle, times, full, now)
+	need := keepIdle - len(idle)
 	switch {
 	case need < 0:
 		// The same ones every time, and those that are ready stay.
@@ -461,7 +476,7 @@ func planScale(
 			}
 			return cmp.Compare(a.Name, b.Name)
 		})
-		p.Retire = append(p.Retire, idle[minRunners:]...)
+		p.Retire = append(p.Retire, idle[keepIdle:]...)
 	case failedIdle == nil || now.Sub(failedIdle.CreationTimestamp.Time) >= failedRunnerRetryDelay:
 		p.NewIdle = min(need, free)
 	}

@@ -52,6 +52,7 @@ This is a fork of [duchaineo1/forgejo-runner-operator](https://github.com/duchai
 - **Lost jobs run again**, if you turn it on: when a node fails or a pod is evicted, the operator starts the job once more.
 - **Held jobs don't block others.** A job that waits for its `concurrency` group gives its slot to a job that can run.
 - **Repositories share the slots.** A free slot goes to the repository with the fewest runners. [Priorities](docs/runnerscaleset.md#priorities) can put some jobs first.
+- **Scale sets lend each other free slots.** With [`slotSharing`](docs/runnerscaleset.md#shared-slots), a full queue uses what another set leaves free, and the total stays the same.
 - **You see why a job waits.** The set's status and the dashboard tell: no free slot, a pod that can't start, a concurrency group, other jobs it needs.
 - **Warm runners come first.** A new job goes to a ready runner before a new pod is started for it.
 - **Labels stay online.** Forgejo doesn't mark workflows as having no runner while a set is at zero.

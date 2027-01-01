@@ -74,9 +74,12 @@ Each `pollInterval`:
    job stays in the list with its `task_id`.
 2. Desired = one EphemeralRunner per `waiting` job handle that does not
    already have one, plus enough idle (handle-less) runners to reach
-   `minRunners`. The total is capped at `maxRunners`. A free slot goes to
-   a job of the highest [priority](runnerscaleset.md#priorities), among those to the
-   repository with the fewest runners in the set, and there to its oldest job.
+   `minRunners`. The total is capped at `maxRunners`, or by what the sets of a
+   [slot sharing](runnerscaleset.md#shared-slots) group agree on in memory:
+   they poll at the same time, and the cache shows late what another one has
+   just started. A free slot goes to a job of the highest
+   [priority](runnerscaleset.md#priorities), among those to the repository with
+   the fewest runners in the set, and there to its oldest job.
    Every 10 minutes, one job that others of a higher priority pass over goes first.
    Jobs known to be [held](#held-jobs) come after all others, except the one
    being tried again. For its first 5 seconds, a new job is left to an
