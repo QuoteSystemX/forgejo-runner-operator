@@ -286,7 +286,7 @@ spec:
                 description: |-
                   JobHandle pins the runner to one attempt of one job (one-job --handle):
                   Forgejo hands it that job or nothing. Empty for idle (minRunners)
-                  runners, which take any job matching their labels.
+                  runners, whose pods wait until it is set.
                 type: string
               jobId:
                 description: JobID is the Forgejo job the handle belongs to.

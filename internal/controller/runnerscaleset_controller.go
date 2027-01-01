@@ -26,7 +26,6 @@ import (
 	"sync"
 	"time"
 
-	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -134,6 +133,7 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	showAssigned(runners, times)
 	hash := templateHash(&rss.Spec.RunnerTemplate, runnerCacheRef(r.CacheServerURL, &rss.Spec.RunnerTemplate))
 	grant, err := r.slotGrant(ctx, &rss)
 	if err != nil {
@@ -162,8 +162,10 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		}
 	}
 	for _, er := range plan.Retire {
-		if err := r.retire(ctx, &rss, er); err != nil {
-			log.Error(err, "retiring an idle runner", "ephemeralRunner", er.Name)
+		// From a stale cache a runner may look idle that has a job.
+		err := r.Delete(ctx, er, client.Preconditions{ResourceVersion: &er.ResourceVersion})
+		if ignoreChanged(err) != nil {
+			return ctrl.Result{}, err
 		}
 	}
 	for _, er := range plan.CheckBound {
@@ -190,6 +192,9 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		}
 	}
 
+	if err := r.assignJobs(ctx, req.NamespacedName, plan.Assign, times, now); err != nil {
+		return ctrl.Result{}, err
+	}
 	for _, j := range plan.BindJobs {
 		if err := r.createRunner(ctx, &rss, boundRunnerName(rss.Name, j.Handle), hash, j, times[j.Handle]); err != nil {
 			return ctrl.Result{}, err
@@ -230,7 +235,7 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	recordScaleSetStatus(&rss)
 	recordQueue(&rss, plan.Reasons)
 	setScaleSetReady(&rss, true)
-	return ctrl.Result{RequeueAfter: plan.nextPoll(poll)}, nil
+	return ctrl.Result{RequeueAfter: poll}, nil
 }
 
 // prioritize fills in the priority and repository of jobs in times. It returns
@@ -274,57 +279,14 @@ func (r *RunnerScaleSetReconciler) queueBlocked(
 	plan.addBlocked(jobs, times)
 }
 
-// retire deletes an idle runner unless it has taken a job, or finished one. Its
-// registration goes first, so that it can't take a job on its way out.
-func (r *RunnerScaleSetReconciler) retire(
-	ctx context.Context, rss *actionsv1alpha1.RunnerScaleSet, er *actionsv1alpha1.EphemeralRunner,
-) error {
-	if er.Status.RunnerID != 0 {
-		removed, err := r.deregisterIdle(ctx, er)
-		// A Forgejo the set has moved away from may never answer again, and
-		// its runner would hold a slot forever.
-		moved := !equality.Semantic.DeepEqual(er.Spec.Forgejo, rss.Spec.Forgejo)
-		if err != nil && !moved {
-			return err
-		}
-		if err == nil && !removed {
-			return nil
-		}
-	}
-	return client.IgnoreNotFound(r.Delete(ctx, er))
-}
-
-// deregisterIdle removes a runner's registration where it was made, which may
-// not be where its scale set points now. It leaves a runner that has a job, or
-// that Forgejo no longer knows: the runner's own controller ends that one.
-func (r *RunnerScaleSetReconciler) deregisterIdle(
-	ctx context.Context, er *actionsv1alpha1.EphemeralRunner,
-) (removed bool, err error) {
-	fc, err := r.forgejoClient(ctx, er.Namespace, er.Spec.Forgejo)
-	if err != nil {
-		return false, err
-	}
-	scope := forgejoScope(er.Spec.Forgejo.Scope)
-	runner, err := fc.GetRunner(ctx, scope, er.Status.RunnerID)
-	switch {
-	case forgejo.IsNotFound(err):
-		return false, nil
-	case err != nil:
-		return false, err
-	case runner.Status == forgejo.RunnerStatusActive:
-		return false, nil
-	}
-	return true, fc.DeleteRunner(ctx, scope, er.Status.RunnerID)
-}
-
 // lostItsJob reports whether a bound runner, whose job is no longer waiting,
 // will never run it: it is not busy in Forgejo, and has had time to start since
-// it was created and since the job was last waiting (zero if unknown).
+// it was given the job and since the job was last waiting (zero if unknown).
 func (r *RunnerScaleSetReconciler) lostItsJob(
 	ctx context.Context, fc *forgejo.Client, scope forgejo.Scope,
 	er *actionsv1alpha1.EphemeralRunner, gone, now time.Time,
 ) (bool, error) {
-	if now.Sub(er.CreationTimestamp.Time) < boundRunnerGrace || now.Sub(gone) < boundRunnerGrace {
+	if now.Sub(jobAssigned(er)) < boundRunnerGrace || now.Sub(gone) < boundRunnerGrace {
 		return false, nil
 	}
 	if er.Status.RunnerID == 0 {
@@ -361,15 +323,12 @@ func (r *RunnerScaleSetReconciler) createRunner(
 		Spec: actionsv1alpha1.EphemeralRunnerSpec{
 			RunnerTemplate: *rss.Spec.RunnerTemplate.DeepCopy(),
 			ScaleSetName:   rss.Name,
-			JobHandle:      job.Handle,
-			JobID:          job.ID,
-			JobRepository:  times.repository,
 			TemplateHash:   hash,
 			Cache:          runnerCacheRef(r.CacheServerURL, &rss.Spec.RunnerTemplate),
 		},
 	}
-	if !times.firstSeen.IsZero() {
-		er.Annotations = map[string]string{AnnotationJobFirstSeen: times.firstSeen.UTC().Format(time.RFC3339)}
+	if job.Handle != "" {
+		setJob(er, job, times)
 	}
 	if err := controllerutil.SetControllerReference(rss, er, r.Scheme); err != nil {
 		return err
@@ -377,10 +336,59 @@ func (r *RunnerScaleSetReconciler) createRunner(
 	if err := r.Create(ctx, er); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("creating EphemeralRunner: %w", err)
 	}
-	if job.Handle != "" {
-		expectJobResult(rss.Namespace, rss.Name, times.repository)
+	return nil
+}
+
+// assignJobs gives idle runners their jobs.
+func (r *RunnerScaleSetReconciler) assignJobs(
+	ctx context.Context, key types.NamespacedName, assign []assignment, times map[string]jobTimes, now time.Time,
+) error {
+	for _, a := range assign {
+		// The lock: from a stale cache a runner may look idle that has a job.
+		base := client.MergeFromWithOptions(a.runner.DeepCopy(), client.MergeFromWithOptimisticLock{})
+		setJob(a.runner, a.job, times[a.job.Handle])
+		metav1.SetMetaDataAnnotation(&a.runner.ObjectMeta, AnnotationJobAssigned, now.UTC().Format(time.RFC3339))
+		err := r.Patch(ctx, a.runner, base)
+		if ignoreChanged(err) != nil {
+			return fmt.Errorf("giving an idle EphemeralRunner a job: %w", err)
+		}
+		if err != nil {
+			logf.FromContext(ctx).Info("the idle runner has changed, the job stays in the queue until the next poll",
+				"ephemeralRunner", a.runner.Name, "jobId", a.job.ID)
+			continue
+		}
+		r.jobs.markAssigned(key, a.job.Handle, a.runner.UID)
 	}
 	return nil
+}
+
+// ignoreChanged returns nil if err says that the object has changed or is gone.
+func ignoreChanged(err error) error {
+	if apierrors.IsConflict(err) {
+		return nil
+	}
+	return client.IgnoreNotFound(err)
+}
+
+// showAssigned fills in the jobs that idle runners were given a moment ago,
+// which the cache may not show yet: no other runner must get them too.
+func showAssigned(runners []*actionsv1alpha1.EphemeralRunner, times map[string]jobTimes) {
+	for handle, t := range times {
+		for _, er := range runners {
+			if er.Spec.JobHandle == "" && er.UID == t.runner {
+				er.Spec.JobHandle = handle
+			}
+		}
+	}
+}
+
+// setJob binds a runner to a job.
+func setJob(er *actionsv1alpha1.EphemeralRunner, job forgejo.Job, times jobTimes) {
+	er.Spec.JobHandle, er.Spec.JobID, er.Spec.JobRepository = job.Handle, job.ID, times.repository
+	if !times.firstSeen.IsZero() {
+		metav1.SetMetaDataAnnotation(&er.ObjectMeta, AnnotationJobFirstSeen, times.firstSeen.UTC().Format(time.RFC3339))
+	}
+	expectJobResult(er.Namespace, er.Spec.ScaleSetName, times.repository)
 }
 
 func (r *RunnerScaleSetReconciler) listRunners(

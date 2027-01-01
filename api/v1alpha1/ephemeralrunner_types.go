@@ -47,7 +47,7 @@ type EphemeralRunnerSpec struct {
 
 	// JobHandle pins the runner to one attempt of one job (one-job --handle):
 	// Forgejo hands it that job or nothing. Empty for idle (minRunners)
-	// runners, which take any job matching their labels.
+	// runners, whose pods wait until it is set.
 	// +optional
 	JobHandle string `json:"jobHandle,omitempty"`
 

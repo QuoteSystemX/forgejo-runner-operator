@@ -300,8 +300,9 @@ spec:
                 type: integer
               minRunners:
                 default: 0
-                description: MinRunners is how many idle runners to keep waiting for
-                  work.
+                description: |-
+                  MinRunners is how many idle runners to keep ready, so that jobs start
+                  without waiting for a pod.
                 format: int32
                 minimum: 0
                 type: integer

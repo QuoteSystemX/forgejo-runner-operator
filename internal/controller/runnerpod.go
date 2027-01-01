@@ -22,6 +22,10 @@ const (
 	LabelEphemeralRunner = "actions.quotesystemx.github.io/ephemeral-runner"
 	LabelTemplateHash    = "actions.quotesystemx.github.io/template-hash"
 
+	// AnnotationJobHandle on a runner pod is the handle of its job. A runner
+	// that was started before it had one reads it from there.
+	AnnotationJobHandle = "actions.quotesystemx.github.io/job-handle"
+
 	// Keys of the per-runner credentials Secret (key names, not credentials).
 	SecretKeyToken    = "token"
 	SecretKeyUUID     = "uuid"
@@ -79,9 +83,18 @@ const (
 	takeCacheSecret = `set -e; read -r s <` + cacheHandoverFile + `; rm ` + cacheHandoverFile +
 		`; mkfifo ` + cacheHandoverPipe + `; printf %s "$s" >` + cacheHandoverPipe + ` & unset s; `
 
+	// A runner without a job waits for the annotation that names one. The kubelet
+	// writes a change of it to the file within a second. Without the trap, a
+	// shell that is process 1 would ignore the signal to stop.
+	jobVolume  = "job"
+	jobDir     = "/run/forgejo-job"
+	waitForJob = `trap 'exit 0' TERM; while read -r job_handle <` + jobDir + `/handle; [ -z "$job_handle" ]; do sleep 1; done; ` +
+		`set -- "$@" --handle "$job_handle"; `
+	runnerStart = `exec "$0" "$@"`
+
 	// hostModeStart puts the Node.js that defaultJobImage keeps off the PATH at
 	// its end, for JavaScript actions. An image's own node comes first.
-	hostModeStart = `PATH="$PATH:/home/runner/externals/node24/bin" exec "$0" "$@"`
+	hostModeStart = `PATH="$PATH:/home/runner/externals/node24/bin" ` + runnerStart
 )
 
 // buildRunnerPod returns the pod that runs er's single job. uuid is the
@@ -105,6 +118,9 @@ func buildRunnerPod(er *actionsv1alpha1.EphemeralRunner, uuid string) *corev1.Po
 	pod.Labels[LabelScaleSet] = er.Spec.ScaleSetName
 	pod.Labels[LabelEphemeralRunner] = er.Name
 	pod.Labels[LabelTemplateHash] = er.Spec.TemplateHash
+	if er.Spec.JobHandle != "" {
+		metav1.SetMetaDataAnnotation(&pod.ObjectMeta, AnnotationJobHandle, er.Spec.JobHandle)
+	}
 
 	spec := &pod.Spec
 	spec.RestartPolicy = corev1.RestartPolicyNever
@@ -127,6 +143,15 @@ func buildRunnerPod(er *actionsv1alpha1.EphemeralRunner, uuid string) *corev1.Po
 		spec.ImagePullSecrets = append(spec.ImagePullSecrets, *ref)
 	}
 
+	if er.Spec.JobHandle == "" {
+		spec.Volumes = append(spec.Volumes, corev1.Volume{
+			Name: jobVolume, VolumeSource: corev1.VolumeSource{DownwardAPI: &corev1.DownwardAPIVolumeSource{
+				Items: []corev1.DownwardAPIVolumeFile{{Path: "handle", FieldRef: &corev1.ObjectFieldSelector{
+					FieldPath: "metadata.annotations['" + AnnotationJobHandle + "']",
+				}}},
+			}},
+		})
+	}
 	runner := runnerContainer(er, uuid, findRunnerContainer(spec.Containers))
 	spec.Containers = upsertContainer(spec.Containers, runner)
 
@@ -208,18 +233,25 @@ func runnerContainer(er *actionsv1alpha1.EphemeralRunner, uuid string, base *cor
 		c = *base.DeepCopy()
 	}
 	hostMode := er.Spec.ContainerMode == actionsv1alpha1.ContainerModeHost
-	uid := int64(runnerUID)
-	args := []string{"forgejo-runner"}
+	uid, binary, start := int64(runnerUID), "forgejo-runner", runnerStart
 	if hostMode {
-		uid = jobImageUID
-		start := hostModeStart
+		uid, binary, start = jobImageUID, runnerBinaryDir+"/forgejo-runner", hostModeStart
+	}
+	if er.Spec.JobHandle == "" {
+		start = waitForJob + start
+		c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{Name: jobVolume, MountPath: jobDir, ReadOnly: true})
+	}
+	if hostMode {
 		if er.Spec.Cache != nil {
 			start = takeCacheSecret + start
 			c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{
 				Name: cacheHandoverVolume, MountPath: cacheHandoverDir,
 			})
 		}
-		args = []string{"sh", "-c", start, runnerBinaryDir + "/forgejo-runner"}
+	}
+	args := []string{binary}
+	if start != runnerStart {
+		args = []string{"sh", "-c", start, binary}
 	}
 	switch {
 	case c.Image != "":
@@ -243,8 +275,7 @@ func runnerContainer(er *actionsv1alpha1.EphemeralRunner, uuid string, base *cor
 	if er.Spec.JobHandle != "" {
 		args = append(args, "--handle", er.Spec.JobHandle)
 	}
-	// Wait for the job: a waiting job may still be held back by a
-	// concurrency group, and idle runners wait for any job.
+	// Wait for the job: a concurrency group may still hold it back.
 	args = append(args, "--wait")
 	c.Command = args
 	c.Args = nil

@@ -130,7 +130,7 @@ func TestPlanScaleGivesBorrowedSlotsBack(t *testing.T) {
 	held := onlineFor(1, "held", time.Minute)
 	runners := []*actionsv1alpha1.EphemeralRunner{
 		held,
-		onlineIdle("idle", "h", actionsv1alpha1.EphemeralRunnerRegistered),
+		readyIdle("idle", "h"),
 		runnerFor("busy", "busy", "h", actionsv1alpha1.EphemeralRunnerRunning, time.Minute),
 	}
 	jobs := []forgejo.Job{waitingJob(1, "held")}

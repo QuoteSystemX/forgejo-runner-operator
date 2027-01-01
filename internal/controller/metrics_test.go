@@ -7,7 +7,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	dto "github.com/prometheus/client_model/go"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -103,10 +102,11 @@ func TestRecordJobStarted(t *testing.T) {
 	}
 	recordJobStarted(er, created.Add(30*time.Second))
 
-	// An idle runner is not observed.
+	// An idle runner counts from when it was given the job.
 	idle := er.DeepCopy()
-	idle.Spec.JobHandle = ""
-	recordJobStarted(idle, created.Add(time.Hour))
+	idle.Annotations[AnnotationJobAssigned] = created.Add(time.Hour).Format(time.RFC3339)
+	idle.Annotations[AnnotationJobFirstSeen] = created.Add(time.Hour - 5*time.Second).Format(time.RFC3339)
+	recordJobStarted(idle, created.Add(time.Hour+2*time.Second))
 
 	// Without the annotation, queue time counts from creation.
 	bare := er.DeepCopy()
@@ -114,12 +114,12 @@ func TestRecordJobStarted(t *testing.T) {
 	recordJobStarted(bare, created.Add(10*time.Second))
 
 	startup := histogram(t, runnerStartup.WithLabelValues(ns, "set"))
-	if startup.count != 2 || startup.sum != 40 {
-		t.Fatalf("startup = %+v, want 2 samples summing to 40s", startup)
+	if startup.count != 3 || startup.sum != 42 {
+		t.Fatalf("startup = %+v, want 3 samples summing to 42s", startup)
 	}
 	queue := histogram(t, jobQueue.WithLabelValues(ns, "set"))
-	if queue.count != 2 || queue.sum != 150+10 {
-		t.Fatalf("queue = %+v, want 2 samples summing to 160s", queue)
+	if queue.count != 3 || queue.sum != 150+7+10 {
+		t.Fatalf("queue = %+v, want 3 samples summing to 167s", queue)
 	}
 }
 
@@ -207,12 +207,8 @@ func TestStatusInterval(t *testing.T) {
 	}
 	idle := er.DeepCopy()
 	idle.Spec.JobHandle = ""
-	idleOnline := idle.DeepCopy()
-	meta.SetStatusCondition(&idleOnline.Status.Conditions, metav1.Condition{
-		Type: ConditionWaitingForJob, Status: metav1.ConditionTrue,
-	})
-	boundOnline := idleOnline.DeepCopy()
-	boundOnline.Spec.JobHandle = er.Spec.JobHandle
+	assigned := er.DeepCopy()
+	metav1.SetMetaDataAnnotation(&assigned.ObjectMeta, AnnotationJobAssigned, created.Add(time.Hour).Format(time.RFC3339))
 	running := er.DeepCopy()
 	running.Status.Phase = actionsv1alpha1.EphemeralRunnerRunning
 
@@ -223,11 +219,10 @@ func TestStatusInterval(t *testing.T) {
 		want time.Duration
 	}{
 		{"bound, waiting for its job", er, 5 * time.Second, jobPickupInterval},
-		{"bound, online without its job", boundOnline, 5 * time.Second, jobPickupInterval},
+		{"just given its job", assigned, time.Hour + 5*time.Second, jobPickupInterval},
 		{"bound, past the pickup window", er, jobPickupWindow, runnerStatusInterval},
 		{"bound, already running", running, 5 * time.Second, runningCheckInterval},
-		{"idle, starting", idle, 5 * time.Second, jobPickupInterval},
-		{"idle, online", idleOnline, 5 * time.Second, runnerStatusInterval},
+		{"idle", idle, 5 * time.Second, runnerStatusInterval},
 	} {
 		if got := statusInterval(tc.er, created.Add(tc.age)); got != tc.want {
 			t.Errorf("%s: statusInterval = %v, want %v", tc.name, got, tc.want)

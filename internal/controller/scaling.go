@@ -31,10 +31,6 @@ const failedRunnerRetryDelay = time.Minute
 // job to count as held back by Forgejo. Runners ask for it every 2 seconds.
 const heldAfter = 10 * time.Second
 
-// idleHeadStart is how long a waiting job is left to an idle runner, which asks
-// for jobs every 2 seconds, before it gets a runner of its own.
-const idleHeadStart = 5 * time.Second
-
 // heldRetryDelay is how long after the last runner of a held job was given up a
 // scale set without a slot to spare tries a held job again. It counts for the
 // set, not the job: many held jobs must not take the slots of all others.
@@ -93,9 +89,14 @@ func idleRunnerNames(scaleSet string, runners []*actionsv1alpha1.EphemeralRunner
 	return names
 }
 
+// podRevision changes when idle runners of an earlier operator version can't be
+// used any more, which replaces them.
+const podRevision = "1"
+
 // templateHash identifies the runner settings an EphemeralRunner was built from.
 func templateHash(t *actionsv1alpha1.RunnerTemplate, cache *actionsv1alpha1.RunnerCacheRef) string {
 	b, _ := json.Marshal(t)
+	b = append(b, podRevision...)
 	if cache != nil {
 		// Only when set, so turning the cache on doesn't change the hash
 		// of sets without one.
@@ -111,16 +112,16 @@ func finished(er *actionsv1alpha1.EphemeralRunner) bool {
 		er.Status.Phase == actionsv1alpha1.EphemeralRunnerFailed
 }
 
-// online reports whether Forgejo has seen the runner ask for a job. Its phase is
-// Registered even before it has a pod.
-func online(er *actionsv1alpha1.EphemeralRunner) bool {
-	return meta.IsStatusConditionTrue(er.Status.Conditions, ConditionWaitingForJob)
+// ready reports whether an idle runner only waits to be given a job.
+func ready(er *actionsv1alpha1.EphemeralRunner) bool {
+	c := meta.FindStatusCondition(er.Status.Conditions, ConditionWaitingForJob)
+	return c != nil && c.Reason == reasonIdle
 }
 
-// readiness orders idle runners by how close they are to taking a job.
+// readiness orders idle runners by how close they are to starting a job.
 func readiness(er *actionsv1alpha1.EphemeralRunner) int {
 	switch {
-	case online(er):
+	case ready(er):
 		return 2
 	case er.Status.Phase == actionsv1alpha1.EphemeralRunnerRegistered:
 		return 1
@@ -141,42 +142,6 @@ func newestFailedIdle(runners []*actionsv1alpha1.EphemeralRunner) *actionsv1alph
 	return newest
 }
 
-// spareIdle returns how many idle runners are ready and have no job yet. Their
-// phase shows late that they have one. Forgejo's list shows it at once: as a
-// running job that no runner here is bound to. runningIdle of those jobs belong
-// to runners that already left the idle ones.
-func spareIdle(
-	idle []*actionsv1alpha1.EphemeralRunner, runningIdle int, jobs []forgejo.Job, bound map[string]bool,
-) int {
-	ready := 0
-	for _, er := range idle {
-		if online(er) {
-			ready++
-		}
-	}
-	taken := -runningIdle
-	for _, j := range jobs {
-		if j.Status == forgejo.JobStatusRunning && !bound[j.Handle] {
-			taken++
-		}
-	}
-	return ready - max(taken, 0)
-}
-
-// leaveToIdle takes out of jobs, oldest first, the ones spare idle runners are
-// about to take. A runner bound to such a job would lose it and only cost a pod.
-func leaveToIdle(jobs []forgejo.Job, times map[string]jobTimes, spare int, now time.Time) []forgejo.Job {
-	var left []forgejo.Job
-	for _, j := range jobs {
-		if t := times[j.Handle]; spare > 0 && t.held.IsZero() && now.Sub(t.firstSeen) < idleHeadStart {
-			spare--
-			continue
-		}
-		left = append(left, j)
-	}
-	return left
-}
-
 // keepFinished reports whether a finished runner stays to be inspected. Of the
 // failed idle ones only failedIdle, the newest, does: they have no job that
 // would limit how many there can be. A runner whose job is to be started again
@@ -189,7 +154,7 @@ func keepFinished(
 		retention = failedRunnerRetryDelay
 	}
 	return rerunPending(er) || er.Status.Phase == actionsv1alpha1.EphemeralRunnerFailed &&
-		now.Sub(er.CreationTimestamp.Time) < retention &&
+		now.Sub(jobAssigned(er)) < retention &&
 		(er.Spec.JobHandle != "" || er == failedIdle)
 }
 
@@ -197,7 +162,7 @@ func keepFinished(
 // does with a job whose concurrency group is busy.
 func heldBack(er *actionsv1alpha1.EphemeralRunner, now time.Time) bool {
 	c := meta.FindStatusCondition(er.Status.Conditions, ConditionWaitingForJob)
-	return c != nil && now.Sub(c.LastTransitionTime.Time) >= heldAfter
+	return c != nil && !ready(er) && now.Sub(c.LastTransitionTime.Time) >= heldAfter
 }
 
 // takeFair takes up to n jobs and counts them in repoRunners. Each time it is
@@ -301,19 +266,24 @@ func pickJobs(
 	return p
 }
 
+// assignment is a job and the idle runner it goes to.
+type assignment struct {
+	job    forgejo.Job
+	runner *actionsv1alpha1.EphemeralRunner
+}
+
 // scalePlan is what one reconcile of a RunnerScaleSet should change.
 type scalePlan struct {
+	// Assign are waiting jobs for idle runners.
+	Assign []assignment
 	// BindJobs are waiting jobs that get a new runner bound to their handle.
 	BindJobs []forgejo.Job
-	// LeftToIdle is how many jobs idle runners get the chance to take first.
-	LeftToIdle int
 	// NewIdle is how many handle-less runners to add for minRunners.
 	NewIdle int
 	// Delete are finished runners to remove now.
 	Delete []*actionsv1alpha1.EphemeralRunner
 	// Retire are idle runners the set no longer wants: built from an outdated
-	// template, or more than minRunners. One may have taken a job that its
-	// phase doesn't show yet; the caller asks Forgejo before deleting.
+	// template, or more than minRunners.
 	Retire []*actionsv1alpha1.EphemeralRunner
 	// CheckBound are bound runners whose job is no longer waiting and that
 	// have not reported running it. They may have lost their job to another
@@ -324,7 +294,7 @@ type scalePlan struct {
 	// back while other jobs need the slot.
 	Release []*actionsv1alpha1.EphemeralRunner
 
-	// Turn says one of BindJobs is there although others have a higher priority.
+	// Turn says one of the jobs gets a runner although others have a higher priority.
 	Turn bool
 
 	// Queue are the first jobs without a running runner, and Reasons counts why
@@ -334,14 +304,6 @@ type scalePlan struct {
 
 	// For status.
 	Waiting, Current, Idle, Running int
-}
-
-// nextPoll is poll, or sooner when idle runners were left jobs they may not take.
-func (p scalePlan) nextPoll(poll time.Duration) time.Duration {
-	if p.LeftToIdle > 0 {
-		return min(poll, idleHeadStart)
-	}
-	return poll
 }
 
 // planScale decides how a scale set moves towards its waiting jobs. jobs must
@@ -377,7 +339,7 @@ func planScale(
 	slices.SortFunc(waitingJobs, func(a, b forgejo.Job) int { return cmp.Compare(a.ID, b.ID) })
 
 	bound := map[string]bool{}
-	active, runningIdle := 0, 0
+	active := 0
 	var idle []*actionsv1alpha1.EphemeralRunner
 	failedIdle := newestFailedIdle(runners)
 	repoRunners := map[int64]int{}
@@ -402,9 +364,6 @@ func planScale(
 		switch {
 		case running:
 			p.Running++
-			if er.Spec.JobHandle == "" {
-				runningIdle++
-			}
 		case er.Spec.JobHandle == "" && er.Spec.TemplateHash != hash:
 			p.Retire = append(p.Retire, er)
 		case er.Spec.JobHandle == "":
@@ -438,23 +397,29 @@ func planScale(
 			unbound = append(unbound, j)
 		}
 	}
-	waitingUnbound := len(unbound)
-	// Those above minRunners are about to go.
-	unbound = leaveToIdle(unbound, times, min(spareIdle(idle, runningIdle, jobs, bound), minRunners), now)
-	p.LeftToIdle = waitingUnbound - len(unbound)
+	// The same order every time, and those that are ready first.
+	slices.SortFunc(idle, func(a, b *actionsv1alpha1.EphemeralRunner) int {
+		return cmp.Or(cmp.Compare(readiness(b), readiness(a)), cmp.Compare(a.Name, b.Name))
+	})
 
 	limit, full := maxRunners, fmt.Sprintf("the scale set has all of its runners (maxRunners: %d)", maxRunners)
 	if grant != nil {
 		// Only jobs borrow slots, idle runners don't.
-		withIdle := active + len(unbound) + max(minRunners-len(idle), 0)
-		limit = grant(active, max(active+len(unbound), min(withIdle, maxRunners)))
+		withJobs := active + max(len(unbound)-len(idle), 0)
+		withIdle := withJobs + max(minRunners-max(len(idle)-len(unbound), 0), 0)
+		limit = grant(active, max(withJobs, min(withIdle, maxRunners)))
 		full = "the scale sets that share slots have no free one"
 	}
-	free, over := max(limit-active, 0), max(active-limit, 0)
+	// The slots of idle runners are free for jobs.
+	free, over := max(limit-active+len(idle), 0), max(active-limit, 0)
 	mayRetry := !retrying && now.Sub(lastTry) >= heldRetryDelay
 	pick := pickJobs(unbound, times, free, repoRunners, mayRetry, now.Sub(lastTurn) >= lowPriorityTurn, now)
-	p.BindJobs, p.Turn = pick.picked, pick.turn
-	free -= len(p.BindJobs)
+	p.Turn = pick.turn
+	given := min(len(pick.picked), len(idle))
+	for i, j := range pick.picked[:given] {
+		p.Assign = append(p.Assign, assignment{j, idle[i]})
+	}
+	p.BindJobs, idle = pick.picked[given:], idle[given:]
 	// The newest jobs give way first: Forgejo releases the oldest one next.
 	slices.SortFunc(held, func(a, b *actionsv1alpha1.EphemeralRunner) int {
 		return cmp.Compare(b.Spec.JobID, a.Spec.JobID)
@@ -465,20 +430,13 @@ func planScale(
 	if over -= len(p.Release); over > 0 {
 		keepIdle = min(keepIdle, max(len(idle)-over, 0))
 	}
-	p.explainQueue(waitingJobs, unbound, pick.next, runners, idle, times, full, now)
+	p.explainQueue(waitingJobs, pick, runners, times, full, now)
 	need := keepIdle - len(idle)
 	switch {
 	case need < 0:
-		// The same ones every time, and those that are ready stay.
-		slices.SortFunc(idle, func(a, b *actionsv1alpha1.EphemeralRunner) int {
-			if a, b := readiness(a), readiness(b); a != b {
-				return cmp.Compare(b, a)
-			}
-			return cmp.Compare(a.Name, b.Name)
-		})
 		p.Retire = append(p.Retire, idle[keepIdle:]...)
 	case failedIdle == nil || now.Sub(failedIdle.CreationTimestamp.Time) >= failedRunnerRetryDelay:
-		p.NewIdle = min(need, free)
+		p.NewIdle = min(need, max(limit-active-len(p.BindJobs), 0))
 	}
 	return p
 }

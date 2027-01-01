@@ -74,7 +74,8 @@ Each `pollInterval`:
    job stays in the list with its `task_id`.
 2. Desired = one EphemeralRunner per `waiting` job handle that does not
    already have one, plus enough idle (handle-less) runners to reach
-   `minRunners`. The total is capped at `maxRunners`, or by what the sets of a
+   `minRunners`. A new job goes to an idle runner if there is one (see
+   [Idle runners](#idle-runners)). The total is capped at `maxRunners`, or by what the sets of a
    [slot sharing](runnerscaleset.md#shared-slots) group agree on in memory:
    they poll at the same time, and the cache shows late what another one has
    just started. A free slot goes to a job of the highest
@@ -82,19 +83,16 @@ Each `pollInterval`:
    the fewest runners in the set, and there to its oldest job.
    Every 10 minutes, one job that others of a higher priority pass over goes first.
    Jobs known to be [held](#held-jobs) come after all others, except the one
-   being tried again. For its first 5 seconds, a new job is left to an
-   idle runner that is online.
+   being tried again.
 3. Create the missing EphemeralRunners. Delete finished ones (Failed ones
-   an hour after their creation, so they can be inspected, or a minute after
-   it while their job still waits, so that it gets a new runner). Of the
+   an hour after they got their job, so they can be inspected, or a minute after
+   that while their job still waits, so that it gets a new runner). Of the
    failed idle runners only the newest is kept, and the next one starts no
    sooner than a minute after it did.
    Delete idle runners with a stale `templateHash`, and those above
-   `minRunners`. Their status can lag behind too (next step), so the
-   controller asks Forgejo first, leaves an `active` one alone, and removes
-   the registration before the pod.
+   `minRunners`.
 4. A bound runner whose job is no longer waiting, and which hasn't reported
-   running it, may have lost it (cancelled, or taken by another runner).
+   running it, may have lost it (cancelled, for example).
    Forgejo hands a job over before the runner's status catches up: in
    testing, jobs showed `running` while their runners still said
    `Registered`. So 30 seconds after the job stopped waiting, the controller asks Forgejo for
@@ -162,6 +160,21 @@ the scaling wait for these requests; the blocked jobs are read after the
 runners are created. One poll reads at most 10 runs of each kind, for at most 5 seconds,
 those it knows nothing of first. A run that can't be read is left alone for a minute.
 While none could ever be read, that goes for all of them: then it is the token.
+
+#### Idle runners
+
+A runner without a handle would take any job its labels can serve, and the
+operator would learn which one only afterwards, if at all. Priorities, held jobs
+and [lost jobs](runnerscaleset.md#lost-jobs) would not work for it. So the pod of an
+idle runner starts everything but the runner itself. It waits for an annotation
+with the job handle, which it sees as a file, and then starts `one-job` like any
+other runner. The kubelet writes a changed annotation to the file at once (0.3
+to 0.5 seconds on a test cluster).
+
+The scale set controller gives out the job by writing it to the spec of the
+EphemeralRunner, with optimistic locking, so that a runner gets one job only. It
+remembers whom it gave the job to until the cache shows it, so that a job gets
+one runner only. The EphemeralRunner controller passes it on to the pod.
 
 ### EphemeralRunner controller
 
@@ -314,13 +327,6 @@ template hash only when set, so turning the cache on replaces idle runners.
 
 ## Open questions
 
-- **Idle runners vs `--handle`.** Handle-less idle runners (`minRunners > 0`)
-  take any job. So a new job is first left to an idle runner that is online for a
-  few seconds, and gets a runner of its own only if it still waits then. If an idle
-  runner takes it later still, the bound runner loses its job and the scale set
-  deletes it (step 4 above), at the cost of a wasted pod. An alternative: warm
-  pods that start dind and wait for the operator to hand them a handle (through
-  a file or annotation), then exec one-job.
 - **Token scope.** Forgejo checks ownership, not collaborator rights: a
   repository admin who doesn't own the repository gets `403 user should be
   the owner of the repo`. `write:repository` and `write:organization` are

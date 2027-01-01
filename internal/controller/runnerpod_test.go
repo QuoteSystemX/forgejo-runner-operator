@@ -1,8 +1,10 @@
 package controller
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -153,7 +155,6 @@ func TestBuildRunnerPodPrivateImage(t *testing.T) {
 func TestBuildRunnerPodHostMode(t *testing.T) {
 	er := testRunner()
 	er.Spec.ContainerMode = actionsv1alpha1.ContainerModeHost
-	er.Spec.JobHandle = ""
 	pod := buildRunnerPod(er, "uuid-1")
 
 	runner := findRunnerContainer(pod.Spec.Containers)
@@ -166,12 +167,69 @@ func TestBuildRunnerPodHostMode(t *testing.T) {
 	if got := runner.Command[3]; got != "/run/forgejo-runner-bin/forgejo-runner" {
 		t.Errorf("runs %s, want the copied binary", got)
 	}
-	if slices.Contains(runner.Command, "--handle") {
-		t.Error("idle runner got a handle")
-	}
 	for _, e := range runner.Env {
 		if e.Name == "DOCKER_HOST" {
 			t.Error("host mode sets DOCKER_HOST")
+		}
+	}
+}
+
+// A runner without a job starts once the file has its handle, with the same
+// arguments as one that had it from the start.
+func TestIdleRunnerWaitsForItsJob(t *testing.T) {
+	bin, file := t.TempDir(), filepath.Join(t.TempDir(), "handle")
+	if err := os.WriteFile(bin+"/forgejo-runner", []byte("#!/bin/sh\nprintf '%s ' \"$@\"; env | grep h-1 || true\n"), 0o755); err != nil { // #nosec G306 -- a script
+		t.Fatal(err)
+	}
+	for _, mode := range []actionsv1alpha1.ContainerMode{actionsv1alpha1.ContainerModeDinD, actionsv1alpha1.ContainerModeHost} {
+		start := func(er *actionsv1alpha1.EphemeralRunner) (*exec.Cmd, *bytes.Buffer) {
+			args := slices.Clone(findRunnerContainer(buildRunnerPod(er, "uuid-1").Spec.Containers).Command)
+			for i := range args {
+				args[i] = strings.NewReplacer(jobDir+"/handle", file, runnerBinaryDir, bin).Replace(args[i])
+			}
+			cmd := exec.CommandContext(t.Context(), args[0], args[1:]...) // #nosec G204 -- our own command
+			cmd.Path, _ = exec.LookPath(args[0])
+			if args[0] == "forgejo-runner" {
+				cmd.Path, cmd.Err = bin+"/forgejo-runner", nil
+			}
+			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+			out := &bytes.Buffer{}
+			cmd.Stdout, cmd.Stderr = out, out
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			return cmd, out
+		}
+		writeHandle := func(s string) {
+			if err := os.WriteFile(file, []byte(s), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		er := testRunner()
+		er.Spec.ContainerMode = mode
+		cmd, want := start(er)
+		if err := cmd.Wait(); err != nil {
+			t.Fatalf("%s: %v: %s", mode, err, want)
+		}
+
+		er.Spec.JobHandle = ""
+		writeHandle("")
+		cmd, out := start(er)
+		writeHandle("h-1") // without a newline, like the kubelet
+		if err := cmd.Wait(); err != nil {
+			t.Fatalf("%s: %v: %s", mode, err, out)
+		}
+		gotArgs, wantArgs := strings.Fields(out.String()), strings.Fields(want.String())
+		slices.Sort(gotArgs)
+		slices.Sort(wantArgs)
+		if !slices.Equal(gotArgs, wantArgs) {
+			t.Errorf("%s: an idle runner runs with %q, want %q", mode, out, want)
+		}
+
+		// As process 1, the shell would ignore a signal it has no trap for.
+		script := findRunnerContainer(buildRunnerPod(er, "uuid-1").Spec.Containers).Command[2]
+		if !strings.Contains(script, "trap 'exit 0' TERM; while") {
+			t.Errorf("%s: a waiting runner would not stop when told to", mode)
 		}
 	}
 }

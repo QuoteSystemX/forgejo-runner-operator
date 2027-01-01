@@ -30,15 +30,15 @@ spec:
 Every `pollInterval`, the operator asks Forgejo for the scope's active jobs and:
 
 - **Starts one runner per waiting job** it can serve, bound to that job: Forgejo gives the runner that job and no other. The set never runs more than `maxRunners` runners at once, unless it [shares slots](#shared-slots). Jobs beyond that wait for a runner to finish.
-- **Shares the slots between repositories.** A free slot goes to the repository with the fewest runners in the set (not counting idle ones that took a job), so one repository with many jobs doesn't keep the others waiting. Within a repository, the oldest job comes first. [Priorities](#priorities) go before both.
+- **Shares the slots between repositories.** A free slot goes to the repository with the fewest runners in the set, so one repository with many jobs doesn't keep the others waiting. Within a repository, the oldest job comes first. [Priorities](#priorities) go before both.
 - **Lets held jobs step aside.** Forgejo reports a job held back by a [concurrency group](https://forgejo.org/docs/latest/user/actions/reference/#concurrency) as waiting too. Its runner uses a slot only while no other job needs it. When more jobs wait than the set has slots, a held job may start later than Forgejo releases it: usually within about a minute, but with many held jobs it can take a minute (or a slow pod start) for each held job without a runner (see [the design](design.md#held-jobs)).
-- **Keeps `minRunners` idle runners** that take any job they can serve. They save the pod start-up time, at the cost of pods waiting around. For its first 5 seconds, a new job is left to an idle runner that is online; if it still waits then, it gets a runner of its own. Each job that other runners in the scope (another set's, say) run with the same labels counts as taking one of this set's idle runners, because Forgejo doesn't tell whose it is; so fewer new jobs, or none, are left to them.
+- **Keeps `minRunners` idle runners** ready. Their pods have started and wait for the operator to give them a job, which saves the pod start-up time: the runner asks Forgejo for its job within about a second. Another idle runner starts in its place. Until it has a job, an idle runner is listed as offline in Forgejo.
 - **Keeps its labels online.** The set has one permanent entry in Forgejo's runner list, named after the set and its limit, like `linux (max 10)`. The number is `maxRunners`, not what is free right now. The entry has no pod and never takes a job. It is there because Forgejo marks workflows with "No matching online runner with label" when it knows no online runner with their label, which would be the case whenever the set has no runner. The entry reports at the first poll after 20 seconds, so keep `pollInterval` below 30 seconds: with a longer one, the mark can come back for a while. It goes offline when the operator stops or the set isn't `Ready`, so then the mark is right. If you delete it in Forgejo, the operator makes a new one.
-- **Deletes finished runners.** Succeeded runners go at once. Failed ones stay until an hour after their creation so you can look at them, or only a minute if their job is still waiting for a runner. Of failed idle runners only the newest stays, and a replacement starts at most once a minute (see [EphemeralRunner](ephemeralrunner.md#debugging)).
+- **Deletes finished runners.** Succeeded runners go at once. Failed ones stay until an hour after they got their job so you can look at them, or only a minute if their job is still waiting for a runner. Of failed idle runners only the newest stays, and a replacement starts at most once a minute (see [EphemeralRunner](ephemeralrunner.md#debugging)).
 - **Stops cancelled jobs:** when a running job is cancelled, its runner is told to stop, and frees its slot, within about 5 seconds. The clean-up of the actions it used then has 10 seconds, or the `terminationGracePeriodSeconds` you set in the [pod template](#pod-template). Later steps don't run, those with `if: always()` neither.
 - **Gives up pods that don't start:** a pod whose runner has not started after `podStartTimeout` is deleted, so that it doesn't hold its slot, and its job gets a new runner. While the pod is pending, the status of the [EphemeralRunner](ephemeralrunner.md#status) tells why; after that, its events do.
 - **Starts lost jobs again**, if you turn it on: see [Lost jobs](#lost-jobs).
-- **Cleans up runners that lost their job:** for example when the job was cancelled, or an idle runner took it first.
+- **Cleans up runners that lost their job:** for example when the job was cancelled.
 
 Changing the spec applies to new runners. Idle runners are replaced, and those above a lowered `minRunners` are removed. Runners that have a job, or are bound to one, keep the settings they started with. Before you move a set to another Forgejo or token, keep the old ones working until its runners are gone: they are deregistered with the settings they started with. If the old Forgejo is lost for good, their EphemeralRunners stay in `Terminating` until you remove the finalizer.
 
@@ -75,7 +75,6 @@ The first rule that matches a job counts. All fields a rule sets have to match, 
 Priorities only order the jobs that wait:
 
 - A running job is never stopped for another one.
-- An idle runner takes the job Forgejo gives it, whatever its priority. For strict priorities, keep `minRunners` at 0.
 - No job waits forever. When jobs of a higher priority take all slots, the oldest of the others that has waited for 10 minutes gets one, at most once every 10 minutes per set.
 - A job that Forgejo [held back](design.md#held-jobs) is tried again after the others, whatever its priority.
 
@@ -92,7 +91,7 @@ my-org/web    deploy   NeedsOtherJobs      it needs other jobs first: test
 
 | Reason | Meaning |
 |---|---|
-| `RunnerStarting` | The job's runner, or an idle one that could take the job, is being created or is starting. |
+| `RunnerStarting` | The job's runner is being created, is starting, or is about to take the job. |
 | `RunnerNotStarted` | Something keeps the runner's pod from starting: no node has room, an image can't be pulled. The message is Kubernetes' own. |
 | `RunnerFailed` | The runner failed. The job gets a new one within a minute. |
 | `MaxRunnersReached` | The set has `maxRunners` runners, and none of them is for this job. Or it [shares slots](#shared-slots), and none is free. |
@@ -152,7 +151,6 @@ It is off by default, because a job that was stopped halfway runs again from its
 - **The limit counts all attempts of the job**, those you started by hand too: with `2`, a job lost in its third attempt stays failed.
 - **It works like "Re-run" on the job's page:** the jobs that need it run again too, and Forgejo deletes the artifacts of the workflow run. Other jobs of the run keep going.
 - **When a pod is deleted or evicted, the next attempt starts within seconds.** When a node stops answering, it starts after about 10 minutes: until then nobody can know whether the job is still running there.
-- **The job of an idle runner is not started again:** the operator doesn't know which one it was.
 - **It needs Forgejo 17 or newer and a token with `write:repository`**, of a user who can write to the repositories' Actions (see [Getting started](getting-started.md#create-a-forgejo-token)).
 
 The condition `JobRerun` and the events of the [EphemeralRunner](ephemeralrunner.md#status) say what came of it, and `forgejo_runner_operator_jobs_rerun_total` counts the jobs started again.
@@ -169,13 +167,13 @@ The condition `JobRerun` and the events of the [EphemeralRunner](ephemeralrunner
 | `forgejo.tokenSecretRef.key` | `token` | Key in that Secret |
 | `forgejo.caBundleRef` | | ConfigMap key with a PEM CA bundle, for an instance behind a private CA. Trusted by the operator and the runner, on top of the system CAs. |
 | `labels` | required | Labels in forgejo-runner form: `name:docker://image` or `name:host` |
-| `minRunners` | `0` | Idle runners to keep waiting for work |
+| `minRunners` | `0` | Idle runners to keep ready, so that jobs start without waiting for a pod |
 | `maxRunners` | `10` | Most runners (idle and busy) at once; with `slotSharing`, the share of this set |
 | `slotSharing.group` | | Sets of the namespace with the same group use each other's free slots. See [Shared slots](#shared-slots). |
 | `slotSharing.runnerSize` | `1` | How much room a runner of this set takes, compared to those of the other sets |
 | `pollInterval` | `3s` | How often Forgejo is asked for waiting jobs |
 | `priorities` | | Which waiting jobs start first. See [Priorities](#priorities). |
-| `runnerImage` | `code.forgejo.org/forgejo/runner:13.3.0` | forgejo-runner image (12.8 or newer) |
+| `runnerImage` | `code.forgejo.org/forgejo/runner:13.3.0` | forgejo-runner image (12.8 or newer). Idle runners need a `sh` in it |
 | `jobImage` | `ghcr.io/actions/actions-runner:2.339.1` | Image that steps run in, `Host` mode only. See [Container modes](container-modes.md#host). |
 | `imagePullSecretRef.name` | | Secret with the login for private images. See [Private images](container-modes.md#private-images). |
 | `containerMode` | `DinD` | `DinD` or `Host`. See [Container modes](container-modes.md). |

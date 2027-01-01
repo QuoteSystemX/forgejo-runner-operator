@@ -79,12 +79,11 @@ func jobPriority(rules []priorityRule, job forgejo.Job, repository string, run f
 	return 0
 }
 
-// explainQueue fills in Queue and Reasons. waiting are all waiting jobs, unbound
-// the ones that compete for the slots, next those that didn't get one, in order.
-// idle are the runners without a job, which may hold the slots. full says why
-// there is no free slot.
+// explainQueue fills in Queue and Reasons. waiting are all waiting jobs, and
+// pick says what the ones without a runner get. full says why there is no free
+// slot.
 func (p *scalePlan) explainQueue(
-	waiting, unbound, next []forgejo.Job, runners, idle []*actionsv1alpha1.EphemeralRunner,
+	waiting []forgejo.Job, pick jobPick, runners []*actionsv1alpha1.EphemeralRunner,
 	times map[string]jobTimes, full string, now time.Time,
 ) {
 	runnerOf := map[string]*actionsv1alpha1.EphemeralRunner{}
@@ -93,30 +92,27 @@ func (p *scalePlan) explainQueue(
 			runnerOf[er.Spec.JobHandle] = er
 		}
 	}
+	var order []forgejo.Job
+	for _, j := range waiting {
+		if runnerOf[j.Handle] != nil {
+			order = append(order, j)
+		}
+	}
+	order = slices.Concat(order, pick.picked, pick.next)
+	for _, a := range p.Assign {
+		runnerOf[a.job.Handle] = a.runner
+	}
 	getsRunner := map[string]bool{}
 	for _, j := range p.BindJobs {
 		getsRunner[j.Handle] = true
 	}
-	// These would run on the idle runners, if those were ready.
-	for i, j := range next[:min(len(next), len(idle))] {
-		if times[j.Handle].held.IsZero() && !online(idle[i]) {
-			runnerOf[j.Handle] = idle[i]
-		}
-	}
-	competes := map[string]bool{}
-	for _, j := range unbound {
-		competes[j.Handle] = true
-	}
 	p.Reasons = map[string]int{}
 	explained := map[string][2]string{}
-	var order []forgejo.Job
 	for _, j := range waiting {
 		var reason, message string
 		switch er := runnerOf[j.Handle]; {
 		case er != nil:
 			reason, message = explainRunner(er, now)
-		case !competes[j.Handle]:
-			reason, message = reasonRunnerStarting, "an idle runner is about to take it"
 		case getsRunner[j.Handle]:
 			reason, message = reasonRunnerStarting, "its runner is being created"
 		case !times[j.Handle].held.IsZero():
@@ -127,11 +123,7 @@ func (p *scalePlan) explainQueue(
 		}
 		p.Reasons[reason]++
 		explained[j.Handle] = [2]string{reason, message}
-		if !competes[j.Handle] {
-			order = append(order, j)
-		}
 	}
-	order = slices.Concat(order, p.BindJobs, next)
 	for _, j := range order[:min(len(order), maxQueueShown)] {
 		p.Queue = append(p.Queue, queuedJob(j, times[j.Handle], explained[j.Handle][0], explained[j.Handle][1]))
 	}

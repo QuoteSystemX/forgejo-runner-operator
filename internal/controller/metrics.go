@@ -47,6 +47,22 @@ const (
 // first saw its job waiting, so queue time can be measured when the job starts.
 const AnnotationJobFirstSeen = "actions.quotesystemx.github.io/job-first-seen"
 
+// AnnotationJobAssigned records when an idle EphemeralRunner was given its job.
+const AnnotationJobAssigned = "actions.quotesystemx.github.io/job-assigned"
+
+// annotatedTime returns the time in an annotation of er, or its creation time.
+func annotatedTime(er *actionsv1alpha1.EphemeralRunner, annotation string) time.Time {
+	if t, err := time.Parse(time.RFC3339, er.Annotations[annotation]); err == nil {
+		return t
+	}
+	return er.CreationTimestamp.Time
+}
+
+// jobAssigned returns since when the runner has had its job, or has been idle.
+func jobAssigned(er *actionsv1alpha1.EphemeralRunner) time.Time {
+	return annotatedTime(er, AnnotationJobAssigned)
+}
+
 // Results of a job besides its final status in Forgejo.
 const (
 	jobResultLost    = "lost"
@@ -199,25 +215,14 @@ func recordRunnerFinished(er *actionsv1alpha1.EphemeralRunner) {
 		string(er.Status.Phase), er.Status.Reason).Inc()
 }
 
-// recordJobStarted observes the startup and queue times of a runner created
-// for a job, as it is seen starting it.
+// recordJobStarted observes the startup and queue times of a runner's job, as
+// the runner is seen starting it.
 func recordJobStarted(er *actionsv1alpha1.EphemeralRunner, now time.Time) {
-	if er.Spec.JobHandle == "" {
-		// An idle runner: how long it waited for a job says nothing about
-		// how fast the operator is.
-		return
-	}
-	ns, name := er.Namespace, er.Spec.ScaleSetName
-	created := er.CreationTimestamp.Time
-	runnerStartup.WithLabelValues(ns, name).Observe(now.Sub(created).Seconds())
+	ns, name, assigned := er.Namespace, er.Spec.ScaleSetName, jobAssigned(er)
+	runnerStartup.WithLabelValues(ns, name).Observe(now.Sub(assigned).Seconds())
 
-	firstSeen := created
-	if s, ok := er.Annotations[AnnotationJobFirstSeen]; ok {
-		if t, err := time.Parse(time.RFC3339, s); err == nil && t.Before(created) {
-			firstSeen = t
-		}
-	}
-	jobQueue.WithLabelValues(ns, name).Observe(now.Sub(firstSeen).Seconds())
+	queued := max(now.Sub(annotatedTime(er, AnnotationJobFirstSeen)), now.Sub(assigned))
+	jobQueue.WithLabelValues(ns, name).Observe(queued.Seconds())
 }
 
 // expectJobResult creates the series a job will be counted in. Prometheus
@@ -256,6 +261,8 @@ type jobTimes struct {
 	// the job back. Zero if that never happened, or if a run that finished
 	// since may have been what the job was held for.
 	held time.Time
+	// runner is the idle runner that was given the job, if one was.
+	runner types.UID
 }
 
 // runKey identifies a workflow run.
@@ -340,6 +347,16 @@ func (t *jobTracker) markHeld(key types.NamespacedName, handle string, now time.
 	defer t.mu.Unlock()
 	if times, ok := t.jobs[key][handle]; ok {
 		times.held = now
+		t.jobs[key][handle] = times
+	}
+}
+
+// markAssigned records that an idle runner was given the job.
+func (t *jobTracker) markAssigned(key types.NamespacedName, handle string, runner types.UID) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if times, ok := t.jobs[key][handle]; ok {
+		times.runner = runner
 		t.jobs[key][handle] = times
 	}
 }

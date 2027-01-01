@@ -17,9 +17,6 @@ limitations under the License.
 package controller
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -103,9 +100,7 @@ func TestRunnerConfig(t *testing.T) {
 
 func TestTemplateHashWithCache(t *testing.T) {
 	tmpl := &actionsv1alpha1.RunnerTemplate{Labels: []string{"docker:docker://node:24"}}
-	b, _ := json.Marshal(tmpl)
-	sum := sha256.Sum256(b)
-	if got, want := templateHash(tmpl, nil), hex.EncodeToString(sum[:])[:10]; got != want {
+	if got, want := templateHash(tmpl, nil), "4080ee0b05"; got != want {
 		t.Errorf("hash without cache changed: %s, want %s (it would replace every idle runner on upgrade)", got, want)
 	}
 	if templateHash(tmpl, nil) == templateHash(tmpl, testCacheRef) {
