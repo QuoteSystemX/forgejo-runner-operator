@@ -4,7 +4,7 @@
 
 A Kubernetes operator that runs [Forgejo Actions](https://forgejo.org/docs/latest/user/actions/) jobs in ephemeral pods, one fresh pod per job, inspired by GitHub's [actions-runner-controller](https://github.com/actions/actions-runner-controller) (ARC).
 
-> **Status: early development.** Tested with Forgejo 15 and 17, and CI runs jobs on a real Forgejo 17. The API is `v1alpha1` and may still change.
+> **Status:** tested with Forgejo 15 and 17, and CI runs jobs on a real Forgejo 17. The API is `v1alpha1` and may still change.
 
 **Documentation: [docs/](docs/index.md)** · [Getting started](docs/getting-started.md) · [Examples](docs/examples.md)
 
@@ -20,7 +20,7 @@ A Kubernetes operator that runs [Forgejo Actions](https://forgejo.org/docs/lates
 
 ## Install
 
-Requires Forgejo >= 15.0 and Kubernetes >= 1.29. Take the version from the [tags](https://github.com/QuoteSystemX/forgejo-runner-operator/tags), without the leading `v`; until 0.5.0 is out, take the newest `-rc`. Images and charts after 0.5.0-rc.9 are [signed](docs/getting-started.md#verify-the-signatures).
+Requires Forgejo >= 15.0 and Kubernetes >= 1.29. Take the version from the [releases](https://github.com/QuoteSystemX/forgejo-runner-operator/releases), without the leading `v`. Images and charts are [signed](docs/getting-started.md#verify-the-signatures).
 
 ```bash
 helm install forgejo-runner-operator oci://ghcr.io/quotesystemx/forgejo-runner-operator \
@@ -44,14 +44,18 @@ Jobs with `runs-on: linux` now run in the cluster. For everyday, big and Docker 
 
 ## Differences from the original project
 
-This is a fork of [duchaineo1/forgejo-runner-operator](https://github.com/duchaineo1/forgejo-runner-operator) (v0.4.1), developed on its own by QuoteSystemX. Its resources are in the API group `actions.quotesystemx.github.io`, so those of the original have to be created anew. It adds:
+This is a fork of [duchaineo1/forgejo-runner-operator](https://github.com/duchaineo1/forgejo-runner-operator) (v0.4.1), developed on its own by QuoteSystemX. Its resources are in the API group `actions.quotesystemx.github.io`, so those of the original have to be [created anew](docs/releases/v0.5.0.md#upgrade-from-04-of-the-original-project). It adds:
 
 - **Cancelled jobs stop.** The pod of a cancelled job is deleted; before, the job ran to its end.
 - **A job survives its runner.** When a runner fails before it starts the job, a new one takes the job after about a minute instead of an hour.
+- **Pods that never start give up.** They free their slot after `podStartTimeout`, and the job gets a new one.
 - **Held jobs don't block others.** A job that waits for its `concurrency` group gives its slot to a job that can run.
 - **Repositories share the slots.** A free slot goes to the repository with the fewest runners. [Priorities](docs/runnerscaleset.md#priorities) can put some jobs first.
 - **You see why a job waits.** The set's status and the dashboard tell: no free slot, a pod that can't start, a concurrency group, other jobs it needs.
 - **Warm runners come first.** A new job goes to a ready runner before a new pod is started for it.
+- **Labels stay online.** Forgejo doesn't mark workflows as having no runner while a set is at zero.
+- **Docker without root on the node.** [`dind.rootless`](docs/container-modes.md#rootless) keeps the privileges of Docker-in-Docker inside the pod.
+- **Two replicas.** A [second operator pod](docs/getting-started.md#two-replicas) can take over.
 - **Images made for ARC work.** `Host` mode uses GitHub's public runner image by default and adds forgejo-runner to any other; [private images](docs/container-modes.md#private-images) need only a Secret reference.
 - **A chart for scale sets**, next to the one for the operator.
 - **Cache in S3.** One cache server for all scale sets, without a volume; by default, job steps can't read its secret.

@@ -86,7 +86,7 @@ The image needs `sh`, and `node` on its `PATH` for JavaScript actions; with a ca
 
 ### Upgrading from 0.4
 
-Up to 0.4 the tools came from `runnerImage`. Move that image to `jobImage` and drop `runnerImage`. If it was built from the forgejo-runner image, its user is 1000, so also set `runAsUser: 1000` in the `securityContext` of the `runner` container. The same goes for a set that names such an image in its pod template.
+Up to 0.4 the tools came from `runnerImage`. Move that image to `jobImage` and drop `runnerImage`. If it is just the default, `code.forgejo.org/forgejo/runner`, only drop it. If it was built from the forgejo-runner image, its user is 1000, so also set `runAsUser: 1000` in the `securityContext` of the `runner` container. The same goes for a set that names such an image in its pod template.
 
 ### Your own image
 
@@ -149,4 +149,4 @@ The Secret must be of type `kubernetes.io/dockerconfigjson`, which this command 
 
 ## Not supported (yet)
 
-- **One pod per job container** (ARC's "kubernetes mode"). forgejo-runner has no hook for this. Upstream is discussing a backend plug-in interface.
+- **One pod per job container** (ARC's "kubernetes mode"). forgejo-runner has an experimental plug-in interface for this since 13.1, which the operator doesn't use yet.

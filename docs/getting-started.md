@@ -7,13 +7,13 @@ helm install forgejo-runner-operator oci://ghcr.io/quotesystemx/forgejo-runner-o
   --version X.Y.Z --namespace forgejo-runner-operator --create-namespace
 ```
 
-Take the version from the [tags](https://github.com/QuoteSystemX/forgejo-runner-operator/tags), without the leading `v`. Those with `-rc` are trial versions; until 0.5.0 is out, take the newest of them.
+Take the version from the [releases](https://github.com/QuoteSystemX/forgejo-runner-operator/releases), without the leading `v`. Coming from an older version, read the [release notes](releases/v0.5.0.md) first.
 
 This installs the CRDs and the controller. Chart values are documented in [`dist/chart/values.yaml`](https://github.com/QuoteSystemX/forgejo-runner-operator/blob/main/dist/chart/values.yaml).
 
 ### Verify the signatures
 
-Every version after 0.5.0-rc.9 is signed by the workflow that built it, without a key to keep. [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3 checks that the image and both charts come from this repository:
+Every version from 0.5.0 on is signed by the workflow that built it, without a key to keep. [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3 checks that the image and both charts come from this repository:
 
 ```bash
 for artifact in forgejo-runner-operator:vX.Y.Z forgejo-runner-operator:X.Y.Z forgejo-runner-scale-set:X.Y.Z; do
@@ -105,7 +105,7 @@ jobs:
 Push it and watch a runner come and go:
 
 ```bash
-kubectl -n ci get runnerscaleset,ephemeralrunners,pods -w
+watch kubectl -n ci get runnerscaleset,ephemeralrunners,pods
 ```
 
 !!! tip "Pick labels no other runner has"

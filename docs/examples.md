@@ -38,4 +38,4 @@ for set in linux linux-big linux-docker; do
 done
 ```
 
-Use the version of the operator you installed, 0.5.0-rc.6 or newer. A job picks a set with `runs-on: linux-big`.
+Use the version of the operator you installed. A job picks a set with `runs-on: linux-big`.

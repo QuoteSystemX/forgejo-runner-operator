@@ -1,6 +1,6 @@
 # Design
 
-Status: implemented, and tested against Forgejo 15.0.12 with runner 13.3.0. Open questions are at the end.
+Status: implemented, and tested against Forgejo 15 and 17 with runner 13.3.0. Open questions are at the end.
 
 ## Goal
 
@@ -39,8 +39,8 @@ How this differs from GitHub, and what it changes in the design:
   needs it (see [Held jobs](#held-jobs)).
 - **No Kubernetes-native job executor.** forgejo-runner runs job containers
   through a Docker API. It has no equivalent of ARC's container hooks (one
-  pod per job container). Upstream is discussing a backend plug-in
-  interface. Until that lands, it's DinD or host mode.
+  pod per job container). Its plug-in interface for that (13.1)
+  is experimental and not used yet, so it's DinD or host mode.
 
 ## Resources
 
@@ -314,9 +314,9 @@ template hash only when set, so turning the cache on replaces idle runners.
   a file or annotation), then exec one-job.
 - **Token scope.** Forgejo checks ownership, not collaborator rights: a
   repository admin who doesn't own the repository gets `403 user should be
-  the owner of the repo`. Still to confirm: the minimal permission per scope
-  (`write:admin`, `write:organization`, `write:repository`, `write:user`),
-  and whether a site administrator's token works at every scope.
+  the owner of the repo`. `write:repository` and `write:organization` are
+  confirmed for their scopes. Still to confirm: `write:user` and `write:admin`
+  for theirs, and whether a site administrator's token works at every scope.
 - **Many scale sets on one instance.** Each set polls separately. If that
   gets chatty, share one poll per (url, scope, token) and fan out.
 - **Image caches.** `actions/cache` is covered (see [Cache](#cache)), but per-pod
