@@ -20,6 +20,9 @@ spec:
     - "ubuntu-latest:docker://ghcr.io/catthehacker/ubuntu:act-latest"
   minRunners: 0
   maxRunners: 10
+  slotSharing:                      # use what other sets of the group leave free
+    group: ci
+    runnerSize: 2                   # as much as two runners of size 1
   pollInterval: 10s
   priorities:                       # which waiting jobs start first; needs Forgejo 17
     - priority: 10

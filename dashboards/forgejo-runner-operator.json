@@ -499,7 +499,7 @@
     {
       "type": "timeseries",
       "title": "Runners and queue",
-      "description": "Runners by state, jobs waiting for one, and the maxRunners cap (dashed). Waiting jobs while runners are at the cap means the set is too small.",
+      "description": "Runners by state, jobs waiting for one, and the maxRunners cap (dashed). Waiting jobs while runners are at the cap means the set is too small. With slotSharing a set can have more runners than its cap.",
       "fieldConfig": {
         "defaults": {
           "unit": "none",
@@ -671,7 +671,7 @@
     {
       "type": "table",
       "title": "Runners per scale set",
-      "description": "Runners now, and the limits from the scale set. Running: runners that took a job. Idle: runners that wait for one or are still starting. Min: idle runners kept ready (minRunners). Max: the most runners at once, running and idle together (maxRunners).",
+      "description": "Runners now, and the limits from the scale set. Running: runners that took a job. Idle: runners that wait for one or are still starting. Min: idle runners kept ready (minRunners). Max: the most runners at once, running and idle together (maxRunners); with slotSharing, the share of the set, and it can have more.",
       "fieldConfig": {
         "defaults": {
           "unit": "none",

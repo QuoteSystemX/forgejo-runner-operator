@@ -386,6 +386,32 @@ spec:
                 description: RunnerImage is the forgejo-runner image (>= 12.8, for
                   one-job).
                 type: string
+              slotSharing:
+                description: |-
+                  SlotSharing lets this scale set use the slots that others of its group
+                  leave free, and the others use its own. Without it, maxRunners is a fixed
+                  limit.
+                properties:
+                  group:
+                    description: |-
+                      Group is a name of your choice. Scale sets of the same namespace with the
+                      same group share their slots.
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  runnerSize:
+                    default: 1
+                    description: |-
+                      RunnerSize is how much room one runner of this set takes compared to those
+                      of the others: with 4, one runner here and four runners of size 1 stand
+                      for each other.
+                    format: int32
+                    maximum: 1000
+                    minimum: 1
+                    type: integer
+                required:
+                - group
+                type: object
               template:
                 description: |-
                   Template is merged into every runner pod. A container named "runner"

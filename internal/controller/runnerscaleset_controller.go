@@ -77,6 +77,7 @@ type RunnerScaleSetReconciler struct {
 	jobs     jobTracker
 	runs     runTracker
 	presence presenceTracker
+	slots    slotLedger
 }
 
 // +kubebuilder:rbac:groups=actions.quotesystemx.github.io,resources=runnerscalesets,verbs=get;list;watch;create;update;patch;delete
@@ -122,12 +123,7 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	if err != nil {
 		return ctrl.Result{RequeueAfter: poll}, r.setNotReady(ctx, &rss, statusBase, "ListJobsFailed", explainAPIError(err))
 	}
-	servableJobs := jobs[:0]
-	for _, j := range jobs {
-		if servable(j, names) {
-			servableJobs = append(servableJobs, j)
-		}
-	}
+	servableJobs := slices.DeleteFunc(jobs, func(j forgejo.Job) bool { return !servable(j, names) })
 	now := r.now()
 	times := r.jobs.update(req.NamespacedName, servableJobs, now)
 	source := runSourceKey(&rss)
@@ -139,7 +135,11 @@ func (r *RunnerScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, err
 	}
 	hash := templateHash(&rss.Spec.RunnerTemplate, runnerCacheRef(r.CacheServerURL, &rss.Spec.RunnerTemplate))
-	plan := planScale(servableJobs, runners, times, int(rss.Spec.MinRunners), int(rss.Spec.MaxRunners), hash,
+	grant, err := r.slotGrant(ctx, &rss)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	plan := planScale(servableJobs, runners, times, int(rss.Spec.MinRunners), int(rss.Spec.MaxRunners), grant, hash,
 		r.jobs.lastTurn(req.NamespacedName), now)
 
 	// First: the shorter the time since Forgejo listed the job as waiting, the
@@ -456,6 +456,25 @@ func (r *RunnerScaleSetReconciler) setNotReady(
 		Message: cause.Error(), ObservedGeneration: rss.Generation,
 	})
 	rss.Status.ObservedGeneration = rss.Generation
+	// Runners end without Forgejo too, and sets that share slots wait for that.
+	runners, err := r.listRunners(ctx, rss)
+	if err != nil {
+		return err
+	}
+	current, running := 0, 0
+	for _, er := range runners {
+		if er.DeletionTimestamp.IsZero() && !finished(er) {
+			current++
+			if er.Status.Phase == actionsv1alpha1.EphemeralRunnerRunning {
+				running++
+			}
+		}
+	}
+	r.slots.settle(client.ObjectKeyFromObject(rss), current)
+	rss.Status.CurrentRunners = clampInt32(current)
+	rss.Status.RunningRunners = clampInt32(running)
+	rss.Status.IdleRunners = rss.Status.CurrentRunners - rss.Status.RunningRunners
+	recordScaleSetStatus(rss)
 	setScaleSetReady(rss, false)
 	if err := r.Status().Patch(ctx, rss, base); err != nil && !apierrors.IsNotFound(err) {
 		return err
@@ -495,6 +514,7 @@ func (r *RunnerScaleSetReconciler) forgejoClient(
 func (r *RunnerScaleSetReconciler) forget(ctx context.Context, key types.NamespacedName) ctrl.Result {
 	r.jobs.forget(key)
 	r.runs.forget(key)
+	r.slots.forget(key)
 	forgetScaleSetMetrics(key)
 	if err := r.presence.forget(ctx, key); err != nil {
 		logf.FromContext(ctx).Info("the deleted scale set's online entry is still in Forgejo, will retry", "cause", err.Error())
