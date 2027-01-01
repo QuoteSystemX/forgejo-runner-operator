@@ -147,6 +147,9 @@ func (r *EphemeralRunnerReconciler) reconcile(ctx context.Context, req ctrl.Requ
 
 	switch er.Status.Phase {
 	case actionsv1alpha1.EphemeralRunnerSucceeded, actionsv1alpha1.EphemeralRunnerFailed:
+		if rerunPending(&er) {
+			return r.rerunJob(ctx, &er)
+		}
 		// Done; the scale set deletes it.
 		return ctrl.Result{}, nil
 	}
@@ -175,7 +178,7 @@ func (r *EphemeralRunnerReconciler) reconcile(ctx context.Context, req ctrl.Requ
 	case apierrors.IsNotFound(err) && er.Status.PodName != "":
 		// We created it and it is gone before finishing: someone deleted it,
 		// or it was evicted and garbage collected.
-		return ctrl.Result{}, r.setPhase(ctx, &er, actionsv1alpha1.EphemeralRunnerFailed,
+		return ctrl.Result{}, r.finish(ctx, &er, nil, actionsv1alpha1.EphemeralRunnerFailed,
 			"PodDeleted", "the runner pod disappeared before its job finished")
 	case apierrors.IsNotFound(err):
 		return ctrl.Result{}, r.createPod(ctx, &er, uuid)
@@ -185,10 +188,10 @@ func (r *EphemeralRunnerReconciler) reconcile(ctx context.Context, req ctrl.Requ
 
 	switch pod.Status.Phase {
 	case corev1.PodSucceeded:
-		return ctrl.Result{}, r.setPhase(ctx, &er, actionsv1alpha1.EphemeralRunnerSucceeded,
+		return ctrl.Result{}, r.finish(ctx, &er, &pod, actionsv1alpha1.EphemeralRunnerSucceeded,
 			"JobFinished", "the runner exited after its job")
 	case corev1.PodFailed:
-		return ctrl.Result{}, r.setPhase(ctx, &er, actionsv1alpha1.EphemeralRunnerFailed,
+		return ctrl.Result{}, r.finish(ctx, &er, &pod, actionsv1alpha1.EphemeralRunnerFailed,
 			"RunnerFailed", runnerTermination(&pod))
 	}
 
@@ -254,7 +257,7 @@ func statusInterval(er *actionsv1alpha1.EphemeralRunner, now time.Time) time.Dur
 func (r *EphemeralRunnerReconciler) endRemovedRunner(
 	ctx context.Context, er *actionsv1alpha1.EphemeralRunner, pod *corev1.Pod,
 ) error {
-	if err := r.setPhase(ctx, er, actionsv1alpha1.EphemeralRunnerSucceeded,
+	if err := r.finish(ctx, er, pod, actionsv1alpha1.EphemeralRunnerSucceeded,
 		"RunnerGone", "Forgejo removed the runner: its job finished or was cancelled"); err != nil {
 		return err
 	}
@@ -288,7 +291,7 @@ func (r *EphemeralRunnerReconciler) checkPodStart(
 			if reason == "" {
 				reason, message = "Pending", "the kubelet reports no reason"
 			}
-			return true, r.setPhase(ctx, er, actionsv1alpha1.EphemeralRunnerFailed, "PodNotStarted",
+			return true, r.finish(ctx, er, pod, actionsv1alpha1.EphemeralRunnerFailed, "PodNotStarted",
 				fmt.Sprintf("the runner pod did not start within %s: %s: %s", timeout, reason, message))
 		}
 	}
@@ -538,11 +541,30 @@ func (r *EphemeralRunnerReconciler) fail(
 	return nil
 }
 
+// finish records how the runner and its job ended. pod is nil if it is gone.
+func (r *EphemeralRunnerReconciler) finish(
+	ctx context.Context, er *actionsv1alpha1.EphemeralRunner, pod *corev1.Pod,
+	phase actionsv1alpha1.EphemeralRunnerPhase, reason, message string,
+) error {
+	wasRunning := er.Status.Phase == actionsv1alpha1.EphemeralRunnerRunning
+	failed := phase == actionsv1alpha1.EphemeralRunnerFailed
+	lost := runnerLost(pod, failed)
+	if lost && wasRunning && er.Spec.JobHandle != "" && er.Spec.RerunLostJobs > 0 {
+		setRerunCondition(er, metav1.ConditionFalse, reasonRerunPending, "the runner was lost in the middle of its job")
+	}
+	if err := r.setPhase(ctx, er, phase, reason, message); err != nil {
+		return err
+	}
+	if er.Spec.JobHandle != "" && (wasRunning || !failed) {
+		r.recordJobFinished(ctx, er, lost, wasRunning)
+	}
+	return nil
+}
+
 func (r *EphemeralRunnerReconciler) setPhase(
 	ctx context.Context, er *actionsv1alpha1.EphemeralRunner, phase actionsv1alpha1.EphemeralRunnerPhase,
 	reason, message string,
 ) error {
-	wasRunning := er.Status.Phase == actionsv1alpha1.EphemeralRunnerRunning
 	er.Status.Phase = phase
 	er.Status.Reason = reason
 	er.Status.Message = message
@@ -554,7 +576,6 @@ func (r *EphemeralRunnerReconciler) setPhase(
 		recordJobStarted(er, time.Now())
 	case actionsv1alpha1.EphemeralRunnerSucceeded, actionsv1alpha1.EphemeralRunnerFailed:
 		recordRunnerFinished(er)
-		r.recordJobFinished(ctx, er, wasRunning)
 	}
 	eventType := corev1.EventTypeNormal
 	if phase == actionsv1alpha1.EphemeralRunnerFailed {
@@ -621,17 +642,13 @@ func (r *EphemeralRunnerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // recordJobFinished counts the job of a runner that is done. The runner doesn't
 // know how its job ended, so Forgejo is asked, once.
 func (r *EphemeralRunnerReconciler) recordJobFinished(
-	ctx context.Context, er *actionsv1alpha1.EphemeralRunner, wasRunning bool,
+	ctx context.Context, er *actionsv1alpha1.EphemeralRunner, lost, wasRunning bool,
 ) {
-	failed := er.Status.Phase == actionsv1alpha1.EphemeralRunnerFailed
-	if er.Spec.JobHandle == "" || failed && !wasRunning {
-		return // it never had a job
-	}
 	job, err := r.readJob(ctx, er)
 	if err != nil {
 		logf.FromContext(ctx).V(1).Info("the job's result is unknown", "jobId", er.Spec.JobID, "cause", err.Error())
 	}
-	if result := jobResult(job, failed, wasRunning); result != "" {
+	if result := jobResult(job, lost, wasRunning); result != "" {
 		recordJobResult(er, result, job)
 	}
 }
@@ -658,7 +675,7 @@ func (r *EphemeralRunnerReconciler) readJob(
 
 // jobResult returns how the job of a finished runner ended, or "" if the runner
 // never had it. job is nil if Forgejo didn't tell.
-func jobResult(job *forgejo.Job, failed, wasRunning bool) string {
+func jobResult(job *forgejo.Job, lost, wasRunning bool) string {
 	switch {
 	case job == nil:
 		return jobResultUnknown
@@ -666,7 +683,7 @@ func jobResult(job *forgejo.Job, failed, wasRunning bool) string {
 		return ""
 	case job.Status == forgejo.JobStatusSuccess, job.Status == forgejo.JobStatusCancelled:
 		return job.Status
-	case failed:
+	case lost:
 		// A runner whose pod is being stopped still reports a failure.
 		return jobResultLost
 	case job.Status == forgejo.JobStatusFailure:

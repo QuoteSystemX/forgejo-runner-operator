@@ -27,6 +27,7 @@ spec:
     - priority: -10                 # also needs read:repository
       events: ["schedule"]
   podStartTimeout: 15m              # waiting for a node and pulling images
+  rerunLostJobs: 1                  # needs Forgejo 17 and write:repository
   runnerImage: code.forgejo.org/forgejo/runner:13.3.0
   imagePullSecretRef:               # login for private images
     name: registry-login

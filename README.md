@@ -49,6 +49,7 @@ This is a fork of [duchaineo1/forgejo-runner-operator](https://github.com/duchai
 - **Cancelled jobs stop.** The pod of a cancelled job is deleted; before, the job ran to its end.
 - **A job survives its runner.** When a runner fails before it starts the job, a new one takes the job after about a minute instead of an hour.
 - **Pods that never start give up.** They free their slot after `podStartTimeout`, and the job gets a new one.
+- **Lost jobs run again**, if you turn it on: when a node fails or a pod is evicted, the operator starts the job once more.
 - **Held jobs don't block others.** A job that waits for its `concurrency` group gives its slot to a job that can run.
 - **Repositories share the slots.** A free slot goes to the repository with the fewest runners. [Priorities](docs/runnerscaleset.md#priorities) can put some jobs first.
 - **You see why a job waits.** The set's status and the dashboard tell: no free slot, a pod that can't start, a concurrency group, other jobs it needs.

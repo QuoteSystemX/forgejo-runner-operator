@@ -361,6 +361,120 @@ var _ = Describe("EphemeralRunner controller", func() {
 		Expect(testutil.ToFloat64(unknown)).To(Equal(before + 1))
 	})
 
+	// lose takes the pod of a runner with a job away and returns the runner.
+	lose := func(name string, job forgejo.Job) *actionsv1alpha1.EphemeralRunner {
+		er := newRunner(name, "handle-l")
+		er.Spec.JobRepository = "acme/web"
+		er.Spec.RerunLostJobs = 1
+		Expect(k8sClient.Create(ctx, er)).To(Succeed())
+		_, err := reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		setPodPhase(er, corev1.PodRunning, 0)
+		fake.setRunnerStatus(1, "active")
+		_, err = reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		job.ID, job.TaskID = 42, 7
+		if job.Handle == "" {
+			job.Handle = "handle-l"
+		}
+		fake.setOneJob(job)
+		Expect(k8sClient.Delete(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: er.Name, Namespace: namespace}},
+			client.GracePeriodSeconds(0))).To(Succeed())
+		_, err = reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(get(er).Status.Phase).To(Equal(actionsv1alpha1.EphemeralRunnerFailed))
+		Expect(rerunPending(get(er))).To(BeTrue())
+		return er
+	}
+
+	It("ends the job of a lost runner and starts it again", func() {
+		er := lose("linux-lost", forgejo.Job{Status: forgejo.JobStatusRunning, Attempt: 1})
+		result, err := reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.RequeueAfter).To(Equal(conflictRetryDelay))
+		Expect(fake.oneJob.Status).To(Equal(forgejo.JobStatusFailure))
+		Expect(fake.reruns).To(BeZero())
+
+		for range 2 { // the second time there is nothing left to do
+			_, err = reconcileRunner(er)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(fake.reruns).To(Equal(1))
+		Expect(meta.IsStatusConditionTrue(get(er).Status.Conditions, ConditionJobRerun)).To(BeTrue())
+	})
+
+	DescribeTable("leaves the job of a lost runner alone", func(name, reason string, rerunsFail int, job forgejo.Job) {
+		fake.rerunsFail = rerunsFail
+		er := lose(name, job)
+		_, err := reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fake.reruns).To(BeZero())
+		c := meta.FindStatusCondition(get(er).Status.Conditions, ConditionJobRerun)
+		Expect(c.Status).To(Equal(metav1.ConditionFalse))
+		Expect(c.Reason).To(Equal(reason))
+	},
+		Entry("after the last attempt", "lost-limit", "LimitReached", 0, forgejo.Job{Status: forgejo.JobStatusFailure, Attempt: 2}),
+		Entry("when it was cancelled", "lost-cancel", "NotNeeded", 0, forgejo.Job{Status: forgejo.JobStatusCancelled, Attempt: 1}),
+		Entry("when somebody started it again", "lost-again", "NewAttempt", 0, forgejo.Job{Handle: "other", Attempt: 2}),
+		Entry("without the permission", "lost-403", "Forbidden", 403, forgejo.Job{Status: forgejo.JobStatusFailure, Attempt: 1}),
+		Entry("when the run is gone", "lost-404", "NotFound", 404, forgejo.Job{Status: forgejo.JobStatusFailure, Attempt: 1}),
+		Entry("but tries again after an error", "lost-500", reasonRerunPending, 500,
+			forgejo.Job{Status: forgejo.JobStatusFailure, Attempt: 1}),
+	)
+
+	It("gives up on a job that can't be started again", func() {
+		fake.rerunsFail = 500
+		er := get(lose("lost-long", forgejo.Job{Status: forgejo.JobStatusFailure, Attempt: 1}))
+		meta.FindStatusCondition(er.Status.Conditions, ConditionJobRerun).LastTransitionTime =
+			metav1.NewTime(time.Now().Add(-rerunTimeout - time.Minute))
+		Expect(k8sClient.Status().Update(ctx, er)).To(Succeed())
+		_, err := reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(meta.FindStatusCondition(get(er).Status.Conditions, ConditionJobRerun).Reason).To(Equal("GaveUp"))
+	})
+
+	It("doesn't start a job again that its runner never had", func() {
+		er := newRunner("linux-early", "handle-e")
+		er.Spec.JobRepository = "acme/web"
+		er.Spec.RerunLostJobs = 1
+		Expect(k8sClient.Create(ctx, er)).To(Succeed())
+		_, err := reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		setPodPhase(er, corev1.PodFailed, 1)
+		_, err = reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(get(er).Status.Phase).To(Equal(actionsv1alpha1.EphemeralRunnerFailed))
+		Expect(meta.FindStatusCondition(get(er).Status.Conditions, ConditionJobRerun)).To(BeNil())
+	})
+
+	It("starts the job again when Forgejo removed the runner while its pod was taken away", func() {
+		er := newRunner("linux-drain", "handle-d")
+		er.Spec.JobRepository = "acme/web"
+		er.Spec.RerunLostJobs = 1
+		Expect(k8sClient.Create(ctx, er)).To(Succeed())
+		_, err := reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+		setPodPhase(er, corev1.PodRunning, 0)
+		fake.setRunnerStatus(1, "active")
+		_, err = reconcileRunner(er)
+		Expect(err).NotTo(HaveOccurred())
+
+		pod := &corev1.Pod{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(er), pod)).To(Succeed())
+		pod.Status.Conditions = append(pod.Status.Conditions, corev1.PodCondition{
+			Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue, Reason: "EvictionByEvictionAPI",
+		})
+		Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+		fake.setOneJob(forgejo.Job{ID: 42, Handle: "handle-d", Status: forgejo.JobStatusFailure, Attempt: 1})
+		fake.removeRunner(1)
+		for range 2 {
+			_, err = reconcileRunner(er)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(get(er).Status.Reason).To(Equal("RunnerGone"))
+		Expect(fake.reruns).To(Equal(1))
+	})
+
 	It("keeps a runner whose pod the cache doesn't have yet", func() {
 		er := newRunner("linux-stale1", "handle-15")
 		Expect(k8sClient.Create(ctx, er)).To(Succeed())

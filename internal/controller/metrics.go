@@ -109,6 +109,10 @@ var (
 		Help: "Jobs that ended, by repository and result: success, failure, cancelled, " +
 			"lost (the runner failed in the middle of it) or unknown (Forgejo didn't tell).",
 	}, append(scaleSetLabels, "repository", "result"))
+	jobsRerun = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: metricsNamespace, Name: "jobs_rerun_total",
+		Help: "Jobs started again because their runner was lost, by repository.",
+	}, append(scaleSetLabels, "repository"))
 	jobDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Namespace: metricsNamespace, Name: "job_duration_seconds",
 		Help:    "How long jobs that succeeded or failed ran, by repository.",
@@ -130,14 +134,14 @@ var (
 		DeletePartialMatch(prometheus.Labels) int
 	}{
 		scaleSetWaitingJobs, scaleSetQueuedJobs, scaleSetRunners, scaleSetMinRunners, scaleSetMaxRunners,
-		scaleSetReady, runnersCompleted, runnerStartup, jobQueue, jobsCompleted, jobDuration,
+		scaleSetReady, runnersCompleted, runnerStartup, jobQueue, jobsCompleted, jobsRerun, jobDuration,
 	}
 )
 
 func init() {
 	ctrlmetrics.Registry.MustRegister(
 		scaleSetWaitingJobs, scaleSetQueuedJobs, scaleSetRunners, scaleSetMinRunners, scaleSetMaxRunners, scaleSetReady,
-		runnersCompleted, runnerStartup, jobQueue, jobsCompleted, jobDuration,
+		runnersCompleted, runnerStartup, jobQueue, jobsCompleted, jobsRerun, jobDuration,
 		forgejoRequests, forgejoRequestDuration,
 	)
 }
@@ -223,6 +227,7 @@ func expectJobResult(namespace, scaleSet, repository string) {
 	for _, result := range jobResults {
 		jobsCompleted.WithLabelValues(namespace, scaleSet, repository, result)
 	}
+	jobsRerun.WithLabelValues(namespace, scaleSet, repository)
 	jobDuration.WithLabelValues(namespace, scaleSet, repository)
 }
 

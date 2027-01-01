@@ -496,3 +496,17 @@ func TestRunnerNames(t *testing.T) {
 		t.Errorf("idleRunnerNames = %v", got)
 	}
 }
+
+func TestKeepFinishedWaitsForTheRerun(t *testing.T) {
+	er := &actionsv1alpha1.EphemeralRunner{
+		Status: actionsv1alpha1.EphemeralRunnerStatus{Phase: actionsv1alpha1.EphemeralRunnerSucceeded},
+	}
+	setRerunCondition(er, metav1.ConditionFalse, reasonRerunPending, "")
+	if !keepFinished(er, false, nil, planNow) {
+		t.Error("deleted before its job was started again")
+	}
+	setRerunCondition(er, metav1.ConditionTrue, "Started", "")
+	if keepFinished(er, false, nil, planNow) {
+		t.Error("kept although its job was started again")
+	}
+}

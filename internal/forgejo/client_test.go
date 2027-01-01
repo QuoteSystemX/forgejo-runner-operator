@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -262,5 +263,38 @@ func TestRunRequests(t *testing.T) {
 	}
 	if _, err := c.GetRun(t.Context(), "acme/other", 7); !IsForbidden(err) {
 		t.Errorf("GetRun() without access = %v, want a 403", err)
+	}
+}
+
+func TestEndAndRerunJob(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got = append(got, r.Method+" "+r.URL.Path+" "+r.Header.Get("x-runner-token")+string(body))
+		if strings.HasSuffix(r.URL.Path, "/rerun") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	c, err := NewClient(srv.URL, "t", srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2027, 1, 1, 20, 0, 0, 5, time.UTC)
+	if err := c.FailTask(t.Context(), &Registration{UUID: "u", Token: "rt"}, 7, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RerunJob(t.Context(), "acme/web", 1); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		`POST /api/actions/runner.v1.RunnerService/UpdateTask rt` +
+			`{"state":{"id":"7","result":"RESULT_FAILURE","stoppedAt":"2027-01-01T20:00:00Z"}}`,
+		`POST /api/v1/repos/acme/web/actions/jobs/1/rerun `,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("requests = %q, want %q", got, want)
 	}
 }

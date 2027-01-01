@@ -37,6 +37,7 @@ Every `pollInterval`, the operator asks Forgejo for the scope's active jobs and:
 - **Deletes finished runners.** Succeeded runners go at once. Failed ones stay until an hour after their creation so you can look at them, or only a minute if their job is still waiting for a runner. Of failed idle runners only the newest stays, and a replacement starts at most once a minute (see [EphemeralRunner](ephemeralrunner.md#debugging)).
 - **Stops cancelled jobs:** when a running job is cancelled, its runner is told to stop, and frees its slot, within about 5 seconds. The clean-up of the actions it used then has 10 seconds, or the `terminationGracePeriodSeconds` you set in the [pod template](#pod-template). Later steps don't run, those with `if: always()` neither.
 - **Gives up pods that don't start:** a pod whose runner has not started after `podStartTimeout` is deleted, so that it doesn't hold its slot, and its job gets a new runner. While the pod is pending, the status of the [EphemeralRunner](ephemeralrunner.md#status) tells why; after that, its events do.
+- **Starts lost jobs again**, if you turn it on: see [Lost jobs](#lost-jobs).
 - **Cleans up runners that lost their job:** for example when the job was cancelled, or an idle runner took it first.
 
 Changing the spec applies to new runners. Idle runners are replaced, and those above a lowered `minRunners` are removed. Runners that have a job, or are bound to one, keep the settings they started with. Before you move a set to another Forgejo or token, keep the old ones working until its runners are gone: they are deregistered with the settings they started with. If the old Forgejo is lost for good, their EphemeralRunners stay in `Terminating` until you remove the finalizer.
@@ -108,6 +109,26 @@ The condition `RunDetails` tells: `True`, or `False` with the cause, such as `Fo
 
 The operator learns of a run from its active jobs. So `NeedsOtherJobs` is also missing while the jobs that are needed run elsewhere: on other runners than the operator's, or in a scale set of another namespace, or with other `spec.forgejo` settings.
 
+## Lost jobs
+
+When a node fails, a pod is evicted or a runner crashes, the job it was running is lost: Forgejo shows it as failed, although nothing is wrong with it. With `rerunLostJobs`, the operator starts such a job again:
+
+```yaml
+spec:
+  rerunLostJobs: 2
+```
+
+It is off by default, because a job that was stopped halfway runs again from its beginning. Leave it off for jobs where that does harm, like a deployment that can't be repeated, or give those jobs a set of their own.
+
+- **Only lost jobs are started again**, never one that failed or was cancelled. There is one exception: when a job fails and its pod is removed before the operator sees that, for example because the operator was down, the operator takes it for lost. A runner that was killed because it used too much memory counts as lost, so its job is likely to be lost again until the limit is reached.
+- **The limit counts all attempts of the job**, those you started by hand too: with `2`, a job lost in its third attempt stays failed.
+- **It works like "Re-run" on the job's page:** the jobs that need it run again too, and Forgejo deletes the artifacts of the workflow run. Other jobs of the run keep going.
+- **When a pod is deleted or evicted, the next attempt starts within seconds.** When a node stops answering, it starts after about 10 minutes: until then nobody can know whether the job is still running there.
+- **The job of an idle runner is not started again:** the operator doesn't know which one it was.
+- **It needs Forgejo 17 or newer and a token with `write:repository`**, of a user who can write to the repositories' Actions (see [Getting started](getting-started.md#create-a-forgejo-token)).
+
+The condition `JobRerun` and the events of the [EphemeralRunner](ephemeralrunner.md#status) say what came of it, and `forgejo_runner_operator_jobs_rerun_total` counts the jobs started again.
+
 ## Spec fields
 
 | Field | Default | Description |
@@ -134,6 +155,7 @@ The operator learns of a run from its active jobs. So `NeedsOtherJobs` is also m
 | `dind.registryMirrors` | | URLs of pull-through caches for Docker Hub images. See [Image cache](container-modes.md#image-cache). |
 | `dind.resources` | | Resources of the dind sidecar |
 | `podStartTimeout` | `10m` | How long the runner may take to start. It has to cover waiting for a node and pulling images. |
+| `rerunLostJobs` | `0` | How often a job is started again after its runner was lost in the middle of it; at most 10. `0` turns it off. See [Lost jobs](#lost-jobs). |
 | `config` | | A forgejo-runner [config file](#runner-config) |
 | `template` | | Pod template merged into every runner pod. See [Pod template](#pod-template). |
 

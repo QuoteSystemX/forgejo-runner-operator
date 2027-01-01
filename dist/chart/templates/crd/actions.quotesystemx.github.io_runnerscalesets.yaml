@@ -378,6 +378,15 @@ spec:
                   type: object
                 maxItems: 50
                 type: array
+              rerunLostJobs:
+                description: |-
+                  RerunLostJobs is how often a job is started again after its runner failed
+                  or its pod was taken away in the middle of it. 0 turns it off. It needs
+                  Forgejo 17 and a token with write:repository.
+                format: int32
+                maximum: 10
+                minimum: 0
+                type: integer
               runnerImage:
                 default: code.forgejo.org/forgejo/runner:13.3.0
                 description: RunnerImage is the forgejo-runner image (>= 12.8, for
