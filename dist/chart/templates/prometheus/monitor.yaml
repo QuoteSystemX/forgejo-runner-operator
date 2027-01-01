@@ -1,5 +1,5 @@
 # To integrate with Prometheus.
-{{- if .Values.prometheus.enable }}
+{{- if and .Values.prometheus.enable .Values.metrics.enable }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
