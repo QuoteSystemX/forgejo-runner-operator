@@ -29,3 +29,4 @@ It is inspired by GitHub's [actions-runner-controller](https://github.com/action
 - **[Getting started](getting-started.md)**: install the operator, create a token and run your first job.
 - **[Container modes](container-modes.md)**: Docker-in-Docker or host mode, and what each costs in privileges.
 - **[Design](design.md)**: how the operator is built and why.
+- **[Comparison](comparison.md)**: KEDA, ARC and other operators next to this one.
