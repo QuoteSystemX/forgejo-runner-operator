@@ -40,6 +40,7 @@ nav:
   - Network isolation: network-policy.md
   - Metrics: metrics.md
   - Examples: examples.md
+  - Comparison: comparison.md
   - Design: design.md
   - Development: development.md
   - Releases:
